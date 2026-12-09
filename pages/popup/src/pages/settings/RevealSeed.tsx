@@ -1,45 +1,19 @@
 import type React from 'react';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { SeedColumn } from '@src/components/SeedColumn';
 import { Button } from '@src/components/Button';
 import Header from '@src/components/Header';
-import { sendMessage } from '@src/utils/bridge';
 import { useWalletContext } from '@src/context/WalletContext';
 
-export const RevealSeed: React.FC = () => {
+export const RevealSeed: React.FC<{ seed: string }> = ({ seed }) => {
   const navigate = useNavigate();
   const { isBackedUp } = useWalletContext();
-  const [leftColumnWords, setLeftColumnWords] = useState<string[]>([]);
-  const [rightColumnWords, setRightColumnWords] = useState<string[]>([]);
   const [copied, setCopied] = useState(false);
-  const [seed, setSeed] = useState<string | null>(null);
-
-  useEffect(() => {
-    (async () => {
-      try {
-        const mnemonic: string = await sendMessage('wallet.getMnemonic');
-        setSeed(mnemonic);
-        if (mnemonic) {
-          const words = mnemonic.split(' ');
-          if (words.length !== 12) {
-            console.error('Expected 12 words, got', words.length);
-          }
-          setLeftColumnWords(words.slice(0, 6));
-          setRightColumnWords(words.slice(6, 12));
-        }
-      } catch (err) {
-        console.error('Error recovering seed:', err);
-      }
-    })();
-  }, []);
+  const words = seed.split(' ');
 
   const handleCopyToClipboard = async () => {
     try {
-      if (!seed) {
-        console.error('Failed to recover seed');
-        return;
-      }
       await navigator.clipboard.writeText(seed);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
@@ -56,8 +30,8 @@ export const RevealSeed: React.FC = () => {
           <div className="mt-1 text-lg leading-[25px] text-foreground">Write it down and keep it safe.</div>
         </div>
         <div className="flex gap-4 self-center text-base leading-9 whitespace-nowrap min-h-[292px] text-foreground">
-          <SeedColumn words={leftColumnWords} startIndex={1} />
-          <SeedColumn words={rightColumnWords} startIndex={7} />
+          <SeedColumn words={words.slice(0, 6)} startIndex={1} />
+          <SeedColumn words={words.slice(6, 12)} startIndex={7} />
         </div>
       </div>
       <div className="w-full flex justify-center">
