@@ -81,16 +81,12 @@ export function SendPreview() {
     setConfirmLoading(true);
     setError('');
     try {
-      const isPasswordValid = await sendMessage('wallet.verifyPassword', { password });
-      if (!isPasswordValid) {
-        throw new Error('Invalid password');
-      }
-
       const txid = await sendMessage<string>('chain.sendPayment', {
         chain: meta.chain,
         to: states.destinationAddress,
         amount: states.amount,
         options: states.sendOptions,
+        password,
       });
 
       if (txid) {

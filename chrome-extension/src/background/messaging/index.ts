@@ -25,6 +25,19 @@ function isBadRouterRequest() {
   });
 }
 
+function forbiddenSenderResponse() {
+  return Promise.resolve({
+    status: 'error',
+    error: { code: 'FORBIDDEN', message: 'Sender is not allowed' },
+  });
+}
+
+function isExtensionPage(sender: MessageSender): boolean {
+  if (sender.id !== browser.runtime.id) return false;
+  if (!sender.url) return false;
+  return sender.url.startsWith(browser.runtime.getURL(''));
+}
+
 export function registerMessageRouter() {
   browser.runtime.onMessage.addListener(async (message: unknown, sender: MessageSender) => {
     await ensureChainAdaptersReady();
@@ -35,6 +48,7 @@ export function registerMessageRouter() {
 
     switch (message.type) {
       case 'APP_ACTION':
+        if (!isExtensionPage(sender)) return forbiddenSenderResponse();
         return handleAction(message, sender);
       case 'PROVIDER_RPC':
         return handleRpc(message, sender);

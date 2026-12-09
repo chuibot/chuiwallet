@@ -1,15 +1,16 @@
 import * as React from 'react';
-import { useNavigate } from 'react-router-dom';
 import { InputField } from '@src/components/InputField';
 import Header from '@src/components/Header';
 import { ButtonOutline } from '@src/components/ButtonOutline';
 import { usePasswordVerify } from '@src/hooks/usePasswordVerify';
 import { ERROR_MESSAGES } from '@src/constants';
+import { sendMessage } from '@src/utils/bridge';
+import { RevealSeed } from '@src/pages/settings/RevealSeed';
 
 export const UnlockSeed: React.FC = () => {
-  const navigate = useNavigate();
   const [password, setPassword] = React.useState('');
   const [emptyError, setEmptyError] = React.useState('');
+  const [seed, setSeed] = React.useState<string | null>(null);
   const { verify, loading, disabled, errorMsg } = usePasswordVerify();
 
   const handleReveal = async () => {
@@ -21,10 +22,12 @@ export const UnlockSeed: React.FC = () => {
     }
 
     const result = await verify(password);
-    if (result.status === 'success') {
-      navigate('/settings/advanced/reveal-seed');
-    }
+    if (result.status !== 'success') return;
+
+    setSeed(await sendMessage<string>('wallet.getMnemonic', { password }));
   };
+
+  if (seed) return <RevealSeed seed={seed} />;
 
   const displayError = emptyError || errorMsg;
 
