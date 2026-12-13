@@ -617,6 +617,8 @@ export class WalletManager {
       mnemonic,
       password,
     } as CreateWalletOptions);
+    await scanManager.clearCache();
+    await historyService.clearCache();
     await this.ensureDefaultAccount(true); // Force creation for new wallets
   }
 

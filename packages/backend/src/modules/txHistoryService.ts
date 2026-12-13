@@ -2,7 +2,7 @@ import type { ElectrumTransaction } from '../types/electrum';
 import type { AddressEntry, TxEntry, TxStatus, TxType } from '../types/cache';
 import { CacheType, ChangeType } from '../types/cache';
 import browser from 'webextension-polyfill';
-import { getCacheKey } from '../utils/cache';
+import { getCacheKey, removeAccountCaches, removeCachesOfAnotherWallet } from '../utils/cache';
 import { getBitcoinPrice } from './blockonomics';
 import { scanManager } from '../scanManager';
 import { electrumService } from './electrumService';
@@ -256,6 +256,7 @@ export class TxHistoryService {
   }
 
   private async loadTxHistory() {
+    await removeCachesOfAnotherWallet();
     const cacheKey = getCacheKey(CacheType.Tx, ChangeType.External);
     const txHistory = await browser.storage.local.get(cacheKey);
     if (Object.keys(txHistory).length === 0) {
@@ -301,7 +302,7 @@ export class TxHistoryService {
 
   public async clearCache(): Promise<void> {
     try {
-      await browser.storage.local.remove(getCacheKey(CacheType.Tx, ChangeType.External));
+      await removeAccountCaches([CacheType.Tx]);
     } catch (e) {
       console.error(e);
     } finally {
