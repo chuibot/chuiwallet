@@ -790,9 +790,12 @@ export class EthereumAdapter implements IChainAdapter {
     let tx;
     if (tokenAddress) {
       // ERC-20 Transfer
+      const listedDecimals = this.getErc20TokenDefinition(options?.tokenSymbol)?.decimals;
+      if (listedDecimals === undefined) {
+        throw new Error(`${options?.tokenSymbol ?? 'Token'} has no listed decimals`);
+      }
       const contract = new ethers.Contract(tokenAddress, ERC20_ABI, wallet);
-      const decimals = Number(await contract.decimals());
-      const amountInBaseUnit = ethers.parseUnits(normalizedAmount, decimals);
+      const amountInBaseUnit = ethers.parseUnits(normalizedAmount, listedDecimals);
       tx = await contract.transfer(to, amountInBaseUnit, overrides);
     } else {
       // Native ETH Transfer
