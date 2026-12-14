@@ -1,10 +1,24 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { ElectrumService } from '../../src/modules/electrumService';
 import { ElectrumRpcClient } from '../../src/modules/electrumRpcClient';
-import { FakeWebSocket, installWebSocketMock, resetWebSocketMock, restoreWebSocket } from '../helpers/wsMock';
+import {
+  CHECKPOINT_HEADERS,
+  FakeWebSocket,
+  installWebSocketMock,
+  resetWebSocketMock,
+  restoreWebSocket,
+} from '../helpers/wsMock';
 import { availableServerList } from '../../src/modules/electrumServer';
 import * as electrumServer from '../../src/modules/electrumServer';
 import { Network } from '../../src/types/electrum';
+import { HEADER_CHECKPOINTS } from '../../src/modules/electrumHandshake';
+import {
+  BLOCK_500000,
+  BLOCK_975100,
+  GENESIS_HEADER,
+  MERKLE_PROOF_IN_BLOCK_500000,
+  transactionInBlock500000,
+} from '../helpers/electrumFixtures';
 
 // Build a real serialized tx so broadcastTx's local txid step
 // (Transaction.fromHex) accepts the input.
@@ -27,6 +41,20 @@ async function answerProbes(): Promise<void> {
 }
 
 const newestSocket = () => FakeWebSocket.instances[FakeWebSocket.instances.length - 1];
+
+type SentRequest = { id: number; method: string; params: unknown[] };
+
+function replyToLastRequest(socket: FakeWebSocket, result: unknown): SentRequest {
+  const sent = JSON.parse(socket.sent[socket.sent.length - 1]) as SentRequest;
+  socket.triggerMessage(JSON.stringify({ id: sent.id, result }));
+  return sent;
+}
+
+const block500000Reply = () => ({
+  header: BLOCK_500000.header,
+  branch: BLOCK_500000.branchUnderCheckpoint975000,
+  root: 'ff'.repeat(32),
+});
 
 async function bootElectrumService(network: Network = Network.Mainnet): Promise<{
   svc: ElectrumService;
@@ -58,28 +86,60 @@ describe('ElectrumService', () => {
     expect(svc.status).toBe('connected');
   });
 
-  it('forwards getRawTransaction() to the JSON-RPC client (string mode)', async () => {
+  it('getRawTransaction() returns raw bytes that hash to the requested id', async () => {
     const { svc, ws } = await bootElectrumService();
-    const p = svc.getRawTransaction('txid123');
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
+    const real = transactionInBlock500000();
+    const p = svc.getRawTransaction(real.txid);
+    const sent = replyToLastRequest(ws(), real.hex);
     expect(sent.method).toBe('blockchain.transaction.get');
-    expect(sent.params).toEqual(['txid123', false]);
-    ws().triggerMessage(JSON.stringify({ id: sent.id, result: '0100ffff' }));
-    expect(await p).toBe('0100ffff');
+    expect(sent.params).toEqual([real.txid, false]);
+    expect(await p).toBe(real.hex);
   });
 
-  it('verbose=true expects an object response with .hex', async () => {
+  it('getRawTransaction() rejects raw bytes that hash to another id', async () => {
     const { svc, ws } = await bootElectrumService();
-    const p = svc.getRawTransaction('txid123', true);
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
-    ws().triggerMessage(
-      JSON.stringify({
-        id: sent.id,
-        result: { txid: 'txid123', hex: 'abcd', version: 2, locktime: 0, vin: [], vout: [] },
-      }),
-    );
-    const r = (await p) as { txid: string };
-    expect(r.txid).toBe('txid123');
+    const p = svc.getRawTransaction(transactionInBlock500000().txid);
+    replyToLastRequest(ws(), syntheticRawTx().rawTxHex);
+    await expect(p).rejects.toThrow(/does not hash/);
+  });
+
+  it('verbose=true returns the transaction the server describes', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const real = transactionInBlock500000();
+    const p = svc.getRawTransaction(real.txid, true);
+    replyToLastRequest(ws(), real);
+    const described = (await p) as ReturnType<typeof transactionInBlock500000>;
+    expect(described.txid).toBe(real.txid);
+    expect(described.confirmations).toBe(real.confirmations);
+    expect(described.vin).toEqual(real.vin);
+    expect(described.vout).toEqual(real.vout);
+  });
+
+  it('verbose=true takes inputs, amounts and addresses from the bytes, whatever the server describes', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const real = transactionInBlock500000();
+    const lie = transactionInBlock500000();
+    lie.vin[0].txid = 'ab'.repeat(32);
+    lie.vout[0].value = 21;
+    lie.vout[1].scriptPubKey.address = 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4';
+    lie.vout.push({ ...lie.vout[0], n: 2 });
+
+    const p = svc.getRawTransaction(real.txid, true);
+    replyToLastRequest(ws(), lie);
+    const described = (await p) as ReturnType<typeof transactionInBlock500000>;
+
+    expect(described.vin[0].txid).toBe(real.vin[0].txid);
+    expect(described.vout).toHaveLength(2);
+    expect(described.vout[0].value).toBe(real.vout[0].value);
+    expect(described.vout[1].scriptPubKey.address).toBe(real.vout[1].scriptPubKey.address);
+  });
+
+  it('verbose=true rejects a description whose bytes hash to another id', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const real = transactionInBlock500000();
+    const p = svc.getRawTransaction(real.txid, true);
+    replyToLastRequest(ws(), { ...real, hex: syntheticRawTx().rawTxHex });
+    await expect(p).rejects.toThrow(/does not hash/);
   });
 
   it('throws on unexpected verbose response shape', async () => {
@@ -232,26 +292,53 @@ describe('ElectrumService', () => {
     await expect(svc.getUtxoBatch([['x']])).rejects.toThrow('Electrum not connected');
   });
 
-  it('getBlockHeader sends blockchain.block.header and returns 160-char hex', async () => {
+  it('getBlockHeader asks for a header at or under the checkpoint together with its branch', async () => {
     const { svc, ws } = await bootElectrumService();
-    const HEADER_HEX = '00'.repeat(80);
-    const p = svc.getBlockHeader(800_000);
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
+    const p = svc.getBlockHeader(BLOCK_500000.height);
+    const sent = replyToLastRequest(ws(), block500000Reply());
     expect(sent.method).toBe('blockchain.block.header');
-    expect(sent.params).toEqual([800_000]);
-    ws().triggerMessage(JSON.stringify({ id: sent.id, result: HEADER_HEX }));
-    expect(await p).toBe(HEADER_HEX);
+    expect(sent.params).toEqual([BLOCK_500000.height, HEADER_CHECKPOINTS[Network.Mainnet]!.height]);
+    expect(await p).toBe(BLOCK_500000.header);
+  });
+
+  it('getBlockHeader rejects an invented header at or under the checkpoint', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const invented = '00'.repeat(36) + 'ab'.repeat(32) + '00'.repeat(12);
+    const p = svc.getBlockHeader(BLOCK_500000.height);
+    replyToLastRequest(ws(), { ...block500000Reply(), header: invented });
+    await expect(p).rejects.toThrow(/checkpoint/);
+  });
+
+  it('getBlockHeader asks for a header above the checkpoint on its own and accepts real work', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const p = svc.getBlockHeader(BLOCK_975100.height);
+    const sent = replyToLastRequest(ws(), BLOCK_975100.header);
+    expect(sent.params).toEqual([BLOCK_975100.height]);
+    expect(await p).toBe(BLOCK_975100.header);
+  });
+
+  it('getBlockHeader rejects a header above the checkpoint that carries too little work', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const p = svc.getBlockHeader(BLOCK_975100.height);
+    replyToLastRequest(ws(), GENESIS_HEADER);
+    await expect(p).rejects.toThrow(/proof-of-work/);
+  });
+
+  it('getBlockHeader accepts any valid proof-of-work on testnet, which has no header checkpoint', async () => {
+    const { svc, ws } = await bootElectrumService(Network.Testnet);
+    const p = svc.getBlockHeader(40_000);
+    const sent = replyToLastRequest(ws(), CHECKPOINT_HEADERS[Network.Testnet]);
+    expect(sent.params).toEqual([40_000]);
+    expect(await p).toBe(CHECKPOINT_HEADERS[Network.Testnet]);
   });
 
   it('getBlockHeader caches the result — second call sends no new request', async () => {
     const { svc, ws } = await bootElectrumService();
-    const HEADER_HEX = 'ab'.repeat(80);
-    const p = svc.getBlockHeader(850_000);
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
-    ws().triggerMessage(JSON.stringify({ id: sent.id, result: HEADER_HEX }));
+    const p = svc.getBlockHeader(BLOCK_500000.height);
+    replyToLastRequest(ws(), block500000Reply());
     await p;
     const sentBefore = ws().sent.length;
-    expect(await svc.getBlockHeader(850_000)).toBe(HEADER_HEX);
+    expect(await svc.getBlockHeader(BLOCK_500000.height)).toBe(BLOCK_500000.header);
     expect(ws().sent.length).toBe(sentBefore);
   });
 
@@ -262,23 +349,50 @@ describe('ElectrumService', () => {
 
   it('getBlockHeader throws on invalid server response', async () => {
     const { svc, ws } = await bootElectrumService();
-    const p = svc.getBlockHeader(800_000);
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
-    ws().triggerMessage(JSON.stringify({ id: sent.id, result: 'tooshort' }));
-    await expect(p).rejects.toThrow(/block header/);
+    const underCheckpoint = svc.getBlockHeader(BLOCK_500000.height);
+    replyToLastRequest(ws(), 'tooshort');
+    await expect(underCheckpoint).rejects.toThrow(/block header/);
+
+    const aboveCheckpoint = svc.getBlockHeader(BLOCK_975100.height);
+    replyToLastRequest(ws(), 'tooshort');
+    await expect(aboveCheckpoint).rejects.toThrow(/block header/);
   });
 
   it('disconnect clears the header cache', async () => {
     const { svc, ws } = await bootElectrumService();
-    const HEADER_HEX = '00'.repeat(80);
-    const p = svc.getBlockHeader(800_000);
-    const sent = JSON.parse(ws().sent[ws().sent.length - 1]);
-    ws().triggerMessage(JSON.stringify({ id: sent.id, result: HEADER_HEX }));
+    const p = svc.getBlockHeader(BLOCK_500000.height);
+    replyToLastRequest(ws(), block500000Reply());
     await p;
     svc.disconnect();
     // After disconnect, rpcClient is still set but cache is cleared — next call would go to server
     // We verify by checking status changed to disconnected
     expect(svc.status).toBe('disconnected');
+  });
+
+  it('isTransactionInBlock is true for a real transaction with its real proof', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const p = svc.isTransactionInBlock(transactionInBlock500000().txid, BLOCK_500000.height);
+    replyToLastRequest(ws(), block500000Reply());
+    await tick();
+    const sent = replyToLastRequest(ws(), MERKLE_PROOF_IN_BLOCK_500000);
+    expect(sent.method).toBe('blockchain.transaction.get_merkle');
+    expect(await p).toBe(true);
+  });
+
+  it('isTransactionInBlock is false when the proof does not lead to the block', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const p = svc.isTransactionInBlock('a'.repeat(64), BLOCK_500000.height);
+    replyToLastRequest(ws(), block500000Reply());
+    await tick();
+    replyToLastRequest(ws(), MERKLE_PROOF_IN_BLOCK_500000);
+    expect(await p).toBe(false);
+  });
+
+  it('isTransactionInBlock rejects when the block header cannot be trusted', async () => {
+    const { svc, ws } = await bootElectrumService();
+    const p = svc.isTransactionInBlock(transactionInBlock500000().txid, BLOCK_975100.height);
+    replyToLastRequest(ws(), GENESIS_HEADER);
+    await expect(p).rejects.toThrow(/proof-of-work/);
   });
 
   it('disconnect updates status to "disconnected" and includes reason', async () => {

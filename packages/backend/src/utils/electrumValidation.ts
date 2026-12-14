@@ -1,7 +1,16 @@
-import type { ElectrumHistory, ElectrumMerkleProof, ElectrumTransaction, ElectrumUtxo } from '../types/electrum';
+import * as bitcoin from 'bitcoinjs-lib';
+import type {
+  ElectrumHistory,
+  ElectrumMerkleProof,
+  ElectrumTransaction,
+  ElectrumUtxo,
+  ElectrumVin,
+  ElectrumVout,
+} from '../types/electrum';
 
+const SATS_PER_BTC = 100_000_000;
 const MAX_BTC_SUPPLY = 21_000_000;
-const MAX_SATS_SUPPLY = 21_000_000 * 100_000_000;
+const MAX_SATS_SUPPLY = MAX_BTC_SUPPLY * SATS_PER_BTC;
 
 export function assertElectrumTransaction(value: unknown): asserts value is ElectrumTransaction {
   if (!isObject(value)) throw new Error('Electrum response: expected object');
@@ -14,6 +23,62 @@ export function assertElectrumTransaction(value: unknown): asserts value is Elec
   if (!Array.isArray(v.vout)) throw new Error('Electrum response: vout must be array');
   v.vin.forEach((entry, i) => assertVinEntry(entry, i));
   v.vout.forEach((entry, i) => assertVoutEntry(entry, i));
+}
+
+export function assertTransactionHashesTo(rawHex: string, txid: string): void {
+  if (bitcoin.Transaction.fromHex(rawHex).getId() !== txid) {
+    throw new Error(`Electrum response: transaction does not hash to ${txid}`);
+  }
+}
+
+function addressPaidBy(script: Buffer, network: bitcoin.Network): string {
+  try {
+    return bitcoin.address.fromOutputScript(script, network);
+  } catch {
+    return '';
+  }
+}
+
+function inputFromBytes(input: bitcoin.TxInput): ElectrumVin {
+  const isCoinbase = bitcoin.Transaction.isCoinbaseHash(input.hash);
+  return {
+    txid: isCoinbase ? '' : Buffer.from(input.hash).reverse().toString('hex'),
+    vout: input.index,
+    sequence: input.sequence,
+  };
+}
+
+function outputFromBytes(
+  output: bitcoin.TxOutput,
+  n: number,
+  described: ElectrumVout | undefined,
+  network: bitcoin.Network,
+): ElectrumVout {
+  return {
+    value: output.value / SATS_PER_BTC,
+    n,
+    scriptPubKey: {
+      asm: described?.scriptPubKey?.asm ?? '',
+      type: described?.scriptPubKey?.type ?? '',
+      hex: output.script.toString('hex'),
+      address: addressPaidBy(output.script, network),
+    },
+  };
+}
+
+export function withInputsAndOutputsFromBytes(
+  described: ElectrumTransaction,
+  txid: string,
+  network: bitcoin.Network,
+): ElectrumTransaction {
+  assertTransactionHashesTo(described.hex, txid);
+  const transaction = bitcoin.Transaction.fromHex(described.hex);
+  return {
+    ...described,
+    txid,
+    vin: transaction.ins.map(inputFromBytes),
+    vout: transaction.outs.map((output, n) => outputFromBytes(output, n, described.vout[n], network)),
+  };
 }
 
 function assertVinEntry(entry: unknown, index: number): void {
@@ -110,6 +175,15 @@ export function assertElectrumTipHeader(value: unknown): asserts value is { heig
 export function assertBlockHeader(value: unknown): asserts value is string {
   if (typeof value !== 'string' || !/^[0-9a-f]{160}$/i.test(value)) {
     throw new Error('Electrum response: block header must be 160-char hex string');
+  }
+}
+
+export function assertBlockHeaderWithBranch(value: unknown): asserts value is { header: string; branch: string[] } {
+  if (!isObject(value)) throw new Error('Electrum response: block header with branch must be object');
+  assertBlockHeader(value.header);
+  const isHash = (item: unknown) => typeof item === 'string' && /^[0-9a-f]{64}$/i.test(item);
+  if (!Array.isArray(value.branch) || !value.branch.every(isHash)) {
+    throw new Error('Electrum response: block header branch must be an array of 64-char hex');
   }
 }
 

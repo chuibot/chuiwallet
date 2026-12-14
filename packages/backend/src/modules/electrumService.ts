@@ -12,14 +12,21 @@ import { logger } from '../utils/logger';
 import { Network } from '../types/electrum';
 import { ElectrumRpcClient, REQUEST_TIMEOUT_DETAIL } from './electrumRpcClient';
 import { getConsensusTip, selectBestServer } from './electrumServer';
+import { HEADER_CHECKPOINTS, hasEnoughWork, isHeaderUnderCheckpoint } from './electrumHandshake';
+import type { HeaderCheckpoint } from './electrumHandshake';
 import { createEmitter } from '../utils/emitter';
+import { parseMerkleRoot, verifyMerkleProof } from '../utils/merkle';
 import {
   assertBlockHeader,
+  assertBlockHeaderWithBranch,
   assertElectrumHistoryBatch,
   assertElectrumMerkleProof,
   assertElectrumTransaction,
   assertElectrumUtxoBatch,
+  assertTransactionHashesTo,
+  withInputsAndOutputsFromBytes,
 } from '../utils/electrumValidation';
+import { toBitcoinNetwork } from '../utils/crypto';
 
 /**
  * A rotation that lost to a newer connect(), a network switch, or a teardown. Callers must
@@ -202,11 +209,14 @@ export class ElectrumService {
     if (!this.rpcClient) throw new Error('Electrum not connected');
     const response = await this.rpcClient.sendRequest('blockchain.transaction.get', [txid, verbose]);
 
-    if (!verbose && typeof response === 'string') return response;
+    if (!verbose && typeof response === 'string') {
+      assertTransactionHashesTo(response, txid);
+      return response;
+    }
 
     if (verbose) {
       assertElectrumTransaction(response);
-      return response;
+      return withInputsAndOutputsFromBytes(response, txid, toBitcoinNetwork(this.network));
     }
 
     throw new Error(`Unexpected response for transaction ${txid}`);
@@ -286,10 +296,45 @@ export class ElectrumService {
     const cached = this.headerCache.get(height);
     if (cached) return cached;
     if (!this.rpcClient) throw new Error('Electrum not connected');
-    const response = await this.rpcClient.sendRequest('blockchain.block.header', [height]);
+    const checkpoint = HEADER_CHECKPOINTS[this.network];
+    const headerHex =
+      checkpoint && height <= checkpoint.height
+        ? await this.requestHeaderUnderCheckpoint(this.rpcClient, height, checkpoint)
+        : await this.requestHeaderAboveCheckpoint(this.rpcClient, height, checkpoint);
+    this.headerCache.set(height, headerHex);
+    return headerHex;
+  }
+
+  private async requestHeaderUnderCheckpoint(
+    client: ElectrumRpcClient,
+    height: number,
+    checkpoint: HeaderCheckpoint,
+  ): Promise<string> {
+    const response = await client.sendRequest('blockchain.block.header', [height, checkpoint.height]);
+    assertBlockHeaderWithBranch(response);
+    if (!isHeaderUnderCheckpoint(response.header, height, response.branch, checkpoint)) {
+      throw new Error(`Block header ${height} is not part of the chain under the checkpoint`);
+    }
+    return response.header;
+  }
+
+  private async requestHeaderAboveCheckpoint(
+    client: ElectrumRpcClient,
+    height: number,
+    checkpoint: HeaderCheckpoint | undefined,
+  ): Promise<string> {
+    const response = await client.sendRequest('blockchain.block.header', [height]);
     assertBlockHeader(response);
-    this.headerCache.set(height, response);
+    if (!hasEnoughWork(response, checkpoint)) {
+      throw new Error(`Block header ${height} does not carry enough proof-of-work`);
+    }
     return response;
+  }
+
+  public async isTransactionInBlock(txid: string, height: number): Promise<boolean> {
+    const headerHex = await this.getBlockHeader(height);
+    const proof = await this.getMerkleProof(txid, height);
+    return verifyMerkleProof(txid, proof.pos, proof.merkle, parseMerkleRoot(headerHex));
   }
 
   public async sendRequest(methodName: string, params: unknown[]) {
