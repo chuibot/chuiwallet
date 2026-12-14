@@ -21,7 +21,6 @@ import { getAccountCacheKey, getCacheKey, selectByChain } from './utils/cache';
 import { buildSpendPsbt } from './utils/psbt';
 import { getBitcoinPrice } from './modules/blockonomics';
 import { scriptTypeFromAddress } from './utils/crypto';
-import { verifyMerkleProof } from './utils/merkle';
 import { deleteSessionPassword, getSessionPassword } from './utils/sessionStorageHelper';
 import { convertToSlip0132 } from './utils/xpubConverter';
 import bs58check from 'bs58check';
@@ -353,10 +352,8 @@ export class WalletManager {
 
     const [store, tipHeader] = await Promise.all([
       browser.storage.local.get([rxUtxoKey, chUtxoKey, rxAddrKey, chAddrKey]),
-      // Without a tip there is no merkle cross-check below, so say so rather than
-      // degrading silently.
       electrumService.getTipHeader().catch(err => {
-        logger.warn('Tip consensus unavailable — UTXO merkle verification skipped', err);
+        logger.warn('Tip consensus unavailable, so confirmation counts are unknown', err);
         return null;
       }),
     ]);
@@ -388,30 +385,7 @@ export class WalletManager {
         ),
       );
 
-    const allUtxos = [...flatten(rxUtxo, rxAddr, ChangeType.External), ...flatten(chUtxo, chAddr, ChangeType.Internal)];
-
-    if (!tipHeader) return allUtxos;
-
-    const toVerify = allUtxos.filter(u => u.height === tipHeader.height);
-    if (toVerify.length === 0) return allUtxos;
-
-    const verified = new Set<string>();
-    await Promise.allSettled(
-      toVerify.map(async u => {
-        try {
-          const proof = await electrumService.getMerkleProof(u.txid, u.height);
-          if (verifyMerkleProof(u.txid, proof.pos, proof.merkle, tipHeader.merkle_root)) {
-            verified.add(u.txid);
-          } else {
-            logger.warn(`Merkle proof failed for ${u.txid} at height ${u.height} — excluding UTXO`);
-          }
-        } catch {
-          verified.add(u.txid); // server error → include (graceful degradation)
-        }
-      }),
-    );
-
-    return allUtxos.filter(u => u.height !== tipHeader.height || verified.has(u.txid));
+    return [...flatten(rxUtxo, rxAddr, ChangeType.External), ...flatten(chUtxo, chAddr, ChangeType.Internal)];
   }
 
   /**

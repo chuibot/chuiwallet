@@ -1,6 +1,7 @@
 import type { AddressEntry, HistoryEntry, ScanEvent, ScanEventInput, ScanProgress, UtxoEntry } from './types/cache';
 import { CacheType, ChangeType } from './types/cache';
-import type { Network } from './types/electrum';
+import type { ElectrumUtxo, Network } from './types/electrum';
+import * as bitcoin from 'bitcoinjs-lib';
 import browser from 'webextension-polyfill';
 import { addressToScriptHash, toBitcoinNetwork } from './utils/crypto';
 import { getCacheKey, selectByChain } from './utils/cache';
@@ -425,7 +426,17 @@ export class ScanManager {
 
       // Scan Utxo
       const utxoRequest = this.issueRequest('utxo', batchIndices, changeType);
-      const utxosByIndex = await electrumService.getUtxoBatch(scriptHashes);
+      const reportedUtxosByIndex = await electrumService.getUtxoBatch(scriptHashes);
+      if (!this.isCurrentContext(ctx)) return;
+      const utxosByIndex = await Promise.all(
+        presentBatch.map(({ index, entry }, batchIndex) =>
+          this.withUnprovenCoinsUnconfirmed(
+            reportedUtxosByIndex[batchIndex] ?? [],
+            bitcoin.address.toOutputScript(entry.address, bitcoinNetwork),
+            utxoCache.get(index),
+          ),
+        ),
+      );
       if (!this.isCurrentContext(ctx)) return;
       for (let batchIndex = 0; batchIndex < presentBatch.length; batchIndex++) {
         const { index: hdIndex } = presentBatch[batchIndex];
@@ -456,6 +467,43 @@ export class ScanManager {
         historyChanged: historyTouched.size > 0,
         indices: affectedIndices,
       });
+    }
+  }
+
+  private async withUnprovenCoinsUnconfirmed(
+    utxos: ElectrumUtxo[],
+    addressScript: Buffer,
+    cached: UtxoEntry | undefined,
+  ): Promise<ElectrumUtxo[]> {
+    const checked: ElectrumUtxo[] = [];
+    for (const utxo of utxos) {
+      const needsProof = utxo.height > 0 && !this.wasProven(utxo, cached);
+      const isProven = !needsProof || (await this.isProvenCoin(utxo, addressScript));
+      checked.push(isProven ? utxo : { ...utxo, height: 0 });
+    }
+    return checked;
+  }
+
+  private wasProven(utxo: ElectrumUtxo, cached: UtxoEntry | undefined): boolean {
+    return (cached?.utxos ?? []).some(
+      known =>
+        known.txid === utxo.tx_hash &&
+        known.vout === utxo.tx_pos &&
+        known.value === utxo.value &&
+        known.height === utxo.height,
+    );
+  }
+
+  private async isProvenCoin(utxo: ElectrumUtxo, addressScript: Buffer): Promise<boolean> {
+    try {
+      if (!(await electrumService.isTransactionInBlock(utxo.tx_hash, utxo.height))) return false;
+      const rawHex = await electrumService.getRawTransaction(utxo.tx_hash);
+      if (typeof rawHex !== 'string') return false;
+      const output = bitcoin.Transaction.fromHex(rawHex).outs[utxo.tx_pos];
+      return output !== undefined && output.value === utxo.value && output.script.equals(addressScript);
+    } catch (error) {
+      logger.warn(`No proof for coin ${utxo.tx_hash}:${utxo.tx_pos} at height ${utxo.height}`, error);
+      return false;
     }
   }
 

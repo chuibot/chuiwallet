@@ -7,7 +7,6 @@ import { getBitcoinPrice } from './blockonomics';
 import { scanManager } from '../scanManager';
 import { electrumService } from './electrumService';
 import { assertElectrumTransaction } from '../utils/electrumValidation';
-import { parseMerkleRoot, verifyMerkleProof } from '../utils/merkle';
 import { logger } from '../utils/logger';
 
 type ScriptPubKey = Readonly<{
@@ -115,25 +114,9 @@ export class TxHistoryService {
 
     const { sender, receiver } = this.pickSenderReceiverFromOutputs(type, inputs, tx, myChangeSet);
 
-    let status: TxStatus = tx.confirmations && tx.confirmations > 0 ? 'CONFIRMED' : 'PENDING';
-
-    if (status === 'CONFIRMED' && blockHeight > 0) {
-      let verified = false;
-      try {
-        const headerHex = await electrumService.getBlockHeader(blockHeight);
-        const merkleRoot = parseMerkleRoot(headerHex);
-        const proof = await electrumService.getMerkleProof(tx.txid, blockHeight);
-        verified = verifyMerkleProof(tx.txid, proof.pos, proof.merkle, merkleRoot);
-        if (!verified) {
-          logger.error(`Merkle proof MISMATCH for tx ${tx.txid} at height ${blockHeight} — possible attack`);
-        }
-      } catch (e) {
-        logger.warn(`Merkle verification unavailable for ${tx.txid}:`, e);
-      }
-      if (!verified) {
-        status = 'PENDING';
-      }
-    }
+    const reportedConfirmations = tx.confirmations ?? 0;
+    const isConfirmed = reportedConfirmations > 0 && (await this.isProvenInBlock(tx.txid, blockHeight));
+    const status: TxStatus = isConfirmed ? 'CONFIRMED' : 'PENDING';
 
     const rawTs = (tx.time ?? tx.blocktime ?? Math.floor(Date.now() / 1000)) as number;
     const tsMs = rawTs > 1e12 ? rawTs : rawTs * 1000;
@@ -151,11 +134,25 @@ export class TxHistoryService {
       feeBtc,
       feeUsd,
       timestamp: tsMs,
-      confirmations: tx.confirmations ?? 0,
+      confirmations: isConfirmed ? reportedConfirmations : 0,
       transactionHash: tx.txid,
       sender,
       receiver,
     };
+  }
+
+  private async isProvenInBlock(txid: string, blockHeight: number): Promise<boolean> {
+    if (blockHeight <= 0) return false;
+    try {
+      const isInBlock = await electrumService.isTransactionInBlock(txid, blockHeight);
+      if (!isInBlock) {
+        logger.error(`Merkle proof MISMATCH for tx ${txid} at height ${blockHeight} — possible attack`);
+      }
+      return isInBlock;
+    } catch (e) {
+      logger.warn(`Merkle verification unavailable for ${txid}:`, e);
+      return false;
+    }
   }
 
   private buildAddressSet(cache: Map<number, AddressEntry>): Set<string> {

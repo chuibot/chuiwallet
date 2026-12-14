@@ -334,6 +334,46 @@ describe('TxHistoryService.get', () => {
     expect(warnSpy).toHaveBeenCalled();
   });
 
+  it('shows no confirmations for a payment that is not proven', async () => {
+    const map = (scanManager as unknown as { historyCacheReceive: Map<number, HistoryEntry> }).historyCacheReceive;
+    map.set(0, { lastChecked: 0, txs: [[VALID_TXID, 800_000]] });
+    jest
+      .spyOn(electrumService, 'getRawTransaction')
+      .mockResolvedValue({ ...fakeConfirmedTxWithValidId(), confirmations: 1000 } as unknown as string);
+    jest.spyOn(electrumService, 'getBlockHeader').mockRejectedValue(new Error('not enough proof-of-work'));
+    jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    const svc = new TxHistoryService();
+    const entry = (await svc.get()).find(t => t.transactionHash === VALID_TXID)!;
+    expect(entry.status).toBe('PENDING');
+    expect(entry.confirmations).toBe(0);
+  });
+
+  it('shows the confirmations of a proven payment', async () => {
+    const map = (scanManager as unknown as { historyCacheReceive: Map<number, HistoryEntry> }).historyCacheReceive;
+    map.set(0, { lastChecked: 0, txs: [[VALID_TXID, 800_000]] });
+    jest
+      .spyOn(electrumService, 'getRawTransaction')
+      .mockResolvedValue(fakeConfirmedTxWithValidId() as unknown as string);
+    jest.spyOn(electrumService, 'getBlockHeader').mockResolvedValue(VALID_HEADER_HEX);
+    jest.spyOn(electrumService, 'getMerkleProof').mockResolvedValue({ block_height: 800_000, pos: 0, merkle: [] });
+    const svc = new TxHistoryService();
+    const entry = (await svc.get()).find(t => t.transactionHash === VALID_TXID)!;
+    expect(entry.status).toBe('CONFIRMED');
+    expect(entry.confirmations).toBe(6);
+  });
+
+  it('holds a tx as PENDING when the server claims confirmations but names no block', async () => {
+    const map = (scanManager as unknown as { historyCacheReceive: Map<number, HistoryEntry> }).historyCacheReceive;
+    map.set(0, { lastChecked: 0, txs: [[VALID_TXID, 0]] });
+    jest
+      .spyOn(electrumService, 'getRawTransaction')
+      .mockResolvedValue({ ...fakeConfirmedTxWithValidId(), confirmations: 1000 } as unknown as string);
+    const svc = new TxHistoryService();
+    const entry = (await svc.get()).find(t => t.transactionHash === VALID_TXID)!;
+    expect(entry.status).toBe('PENDING');
+    expect(entry.confirmations).toBe(0);
+  });
+
   it('skips merkle verification for unconfirmed txs (height = 0)', async () => {
     const map = (scanManager as unknown as { historyCacheReceive: Map<number, HistoryEntry> }).historyCacheReceive;
     map.set(0, { lastChecked: 0, txs: [[VALID_TXID, 0]] }); // height=0 = unconfirmed
@@ -345,23 +385,27 @@ describe('TxHistoryService.get', () => {
     expect(getHeaderSpy).not.toHaveBeenCalled();
   });
 
-  it('addOptimisticPending() is replaced by the canonical entry once the scanner picks the tx up', async () => {
+  it('addOptimisticPending() is replaced by the canonical entry once the tx is proven confirmed', async () => {
     const svc = new TxHistoryService();
     await svc.addOptimisticPending({
-      txid: 'recvtx1',
+      txid: VALID_TXID,
       toAddress: MY_RECEIVE,
       fromAddress: '',
       amountSats: 50_000,
       feeSats: 500,
     });
-    expect((await svc.get()).find(t => t.transactionHash === 'recvtx1')!.status).toBe('PENDING');
+    expect((await svc.get()).find(t => t.transactionHash === VALID_TXID)!.type).toBe('SEND');
 
-    setReceiveHistory(['recvtx1']);
-    mockAllTxs();
-    const txs = await svc.get();
-    const tx = txs.find(t => t.transactionHash === 'recvtx1')!;
-    // Merkle proof unavailable in unit tests — tx stays PENDING, but canonical fields replace the optimistic entry
-    expect(tx.status).toBe('PENDING');
+    const map = (scanManager as unknown as { historyCacheReceive: Map<number, HistoryEntry> }).historyCacheReceive;
+    map.set(0, { lastChecked: 0, txs: [[VALID_TXID, 800_000]] });
+    jest
+      .spyOn(electrumService, 'getRawTransaction')
+      .mockResolvedValue(fakeConfirmedTxWithValidId() as unknown as string);
+    jest.spyOn(electrumService, 'getBlockHeader').mockResolvedValue(VALID_HEADER_HEX);
+    jest.spyOn(electrumService, 'getMerkleProof').mockResolvedValue({ block_height: 800_000, pos: 0, merkle: [] });
+
+    const tx = (await svc.get()).find(t => t.transactionHash === VALID_TXID)!;
+    expect(tx.status).toBe('CONFIRMED');
     expect(tx.type).toBe('RECEIVE');
   });
 });
