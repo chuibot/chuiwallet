@@ -70,6 +70,8 @@ type ProviderAddresses = {
 
 const rpcVersion = '2.0';
 const pendingApprovals = new Map<string, PendingApproval>();
+// Approval windows that may wait at once, across all sites.
+const MAX_PENDING_APPROVALS = 3;
 const APPROVAL_WINDOW_WIDTH = 400;
 const APPROVAL_WINDOW_HEIGHT = 660;
 
@@ -99,6 +101,14 @@ function generateApprovalId(): string {
 }
 
 const rejected: ApprovalOutcome = { approved: false, accountListIndex: -1 };
+
+/** True when this site already has a window waiting, or too many sites do, so no new window may open. */
+function isApprovalQueueFull(origin: string): boolean {
+  return (
+    pendingApprovals.size >= MAX_PENDING_APPROVALS ||
+    [...pendingApprovals.values()].some(item => item.origin === origin)
+  );
+}
 
 chrome.windows.onRemoved.addListener(windowId => {
   for (const [approvalId, item] of pendingApprovals.entries()) {
@@ -205,6 +215,10 @@ export async function handle(message: ProviderRpc, sender: Runtime.MessageSender
     const origin = originFromSender(sender);
     if (origin === 'unknown') {
       return rpcErrorResponse(rpcRequest.id, 4001, 'Request from non-web origin rejected');
+    }
+    // Repeating a request must not stack windows: one per site, and a few at most overall.
+    if (isApprovalQueueFull(origin)) {
+      return rpcErrorResponse(rpcRequest.id, -32002, 'Another request is already waiting for approval');
     }
     const { approved, accountListIndex } = await requestUserApproval(origin, rpcRequest);
     if (!approved) {
