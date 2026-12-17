@@ -66,7 +66,7 @@ export function SendPreview() {
   }, [currency, navigate, states, quotedOnOtherNetwork]);
 
   const handleConfirm = async () => {
-    if (!currency || !states?.destinationAddress || !states.amount) {
+    if (confirmLoading || !currency || !states?.destinationAddress || !states.amount) {
       return;
     }
 
