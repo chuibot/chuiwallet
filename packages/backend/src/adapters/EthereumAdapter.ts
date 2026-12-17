@@ -1,7 +1,7 @@
 import { ethers } from 'ethers';
 import { Network } from '../types/electrum';
 import { chainBalanceCache } from '../modules/chainBalanceCache';
-import { chainTransactionHistoryCache } from '../modules/chainTransactionHistoryCache';
+import { chainTransactionHistoryCache, TX_HASH } from '../modules/chainTransactionHistoryCache';
 import { assetPriceService } from '../modules/assetPriceService';
 import { preferenceManager } from '../preferenceManager';
 import { pricingCurrency } from '../utils/fiat';
@@ -73,6 +73,7 @@ function isIndexerTx(value: unknown, isTokenTransfer: boolean): value is RawInde
   const hasValidIsError = typeof value.isError === 'string' || (isTokenTransfer && value.isError === undefined);
   if (
     typeof value.hash !== 'string' ||
+    !TX_HASH.test(value.hash) ||
     typeof value.from !== 'string' ||
     typeof value.to !== 'string' ||
     !hasValidIsError
