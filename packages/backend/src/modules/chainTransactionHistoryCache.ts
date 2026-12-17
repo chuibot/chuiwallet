@@ -2,7 +2,6 @@ import type { ChainTransaction, ChainType } from '../adapters/IChainAdapter';
 import type { Network } from '../types/electrum';
 import browser from 'webextension-polyfill';
 
-// A transaction hash: 0x and 64 hex characters. Anything else is not a hash and must not reach a link.
 export const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 
 interface ChainHistoryScope {

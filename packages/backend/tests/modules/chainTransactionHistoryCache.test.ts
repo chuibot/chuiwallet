@@ -113,7 +113,6 @@ describe('ChainTransactionHistoryCache', () => {
     const scope = { chain: ChainType.Ethereum, network: Network.Mainnet, address: '0xA' };
     const realHash = '0x' + 'ab'.repeat(32);
     const trapHash = '../../../../settings/advanced/reveal-seed?';
-    // Written by an older version, before indexer hashes were checked.
     await new ChainTransactionHistoryCache().merge(scope, [tx(realHash, 100), tx(trapHash, 200)]);
 
     const reloaded = await new ChainTransactionHistoryCache().get(scope);
