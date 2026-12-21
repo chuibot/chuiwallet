@@ -149,7 +149,7 @@ export function SendPreview() {
       <Header title="Confirm Transaction" />
       <ConnectionNotice className="mt-3" />
 
-      <div className="flex flex-col mt-14 w-full text-lg flex-1 overflow-y-auto min-h-0">
+      <div className="flex flex-col mt-2 w-full text-lg flex-1 overflow-y-auto min-h-0">
         <div className="flex flex-col w-full leading-none shrink-0">
           <div className="font-medium text-white">Asset Sent</div>
           <div className="flex gap-2 items-center mt-2 w-full text-foreground-79">
@@ -164,16 +164,17 @@ export function SendPreview() {
             </div>
           </div>
         </div>
-        <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">From</div>
-          <div className="mt-2">{activeAccount?.name}</div>
-          <div className="mt-2">{sendNetwork && NETWORK_LABELS[meta.chain][sendNetwork]}</div>
+          <div className="mt-2">
+            {activeAccount?.name} · {sendNetwork && NETWORK_LABELS[meta.chain][sendNetwork]}
+          </div>
         </div>
-        <div className="flex flex-col mt-6 w-full flex-wrap shrink-0">
+        <div className="flex flex-col mt-4 w-full flex-wrap shrink-0">
           <div className="font-medium leading-none text-white">Destination address</div>
           <div className="mt-2 leading-6 text-foreground-79 text-wrap break-all">{states.destinationAddress}</div>
         </div>
-        <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">Amount to send</div>
           <div className="mt-2">
             {formatNumber(Number(states.amount), assetDigits)} {meta.symbol}
@@ -184,7 +185,7 @@ export function SendPreview() {
               : `${fiatLabel} unavailable`}
           </div>
         </div>
-        <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">
             Fee{meta.networkFeeSymbol ? ` (${meta.networkFeeSymbol} network fee)` : ''}
           </div>
