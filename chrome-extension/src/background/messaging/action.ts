@@ -148,6 +148,14 @@ function runSettledSwitch<T>(fn: () => Promise<T>): Promise<T> {
   return next;
 }
 
+let passwordQueue: Promise<unknown> = Promise.resolve();
+
+function runOnePasswordCheck<T>(fn: () => Promise<T>): Promise<T> {
+  const next = passwordQueue.then(fn, fn);
+  passwordQueue = next.catch(() => undefined);
+  return next;
+}
+
 function triggerAccountScans(): void {
   void runAllScans().catch(error => logger.error('Failed to trigger account scans', error));
 }
@@ -227,18 +235,20 @@ const handlers: Record<string, Handler> = {
   'wallet.verifyPassword': async params => {
     const payload = expectObjectParams('wallet.verifyPassword', params);
     const password = expectStringParam('wallet.verifyPassword', payload, 'password');
-    const remainingMs = await getLockoutRemainingMs();
-    if (remainingMs > 0) {
-      const seconds = Math.ceil(remainingMs / 1000);
-      throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
-    }
-    const success = await walletManager.verifyPassword(password);
-    if (success) {
-      await recordPasswordSuccess();
-    } else {
-      await recordPasswordFailure();
-    }
-    return success;
+    return runOnePasswordCheck(async () => {
+      const remainingMs = await getLockoutRemainingMs();
+      if (remainingMs > 0) {
+        const seconds = Math.ceil(remainingMs / 1000);
+        throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
+      }
+      const success = await walletManager.verifyPassword(password);
+      if (success) {
+        await recordPasswordSuccess();
+      } else {
+        await recordPasswordFailure();
+      }
+      return success;
+    });
   },
   'wallet.getBalance': async () => {
     return await walletManager.getBalance();
