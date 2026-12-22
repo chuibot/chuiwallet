@@ -182,6 +182,12 @@ async function rehydrateEthAdapterForActiveAccount(): Promise<void> {
   await hydrateEthAdapter(mnemonic);
 }
 
+export async function lockExpiredSession(): Promise<void> {
+  if (!(await walletManager.lockIfSessionExpired())) return;
+  clearEthereumKeys();
+  emitSession('locked');
+}
+
 const handlers: Record<string, Handler> = {
   'wallet.exist': () => {
     return walletManager.isRestorable();

@@ -94,6 +94,25 @@ describe('WalletManager — full lifecycle (integration)', () => {
     expect(wallet.root).toBeNull();
   });
 
+  it('lockIfSessionExpired() keeps the keys while the session password is valid', async () => {
+    await walletManager.createWallet(MNEMONIC, PASSWORD);
+    await setSessionPassword(PASSWORD);
+    expect(await walletManager.lockIfSessionExpired()).toBe(false);
+    expect(wallet.root).not.toBeNull();
+  });
+
+  it('lockIfSessionExpired() drops in-memory keys once the session password has expired', async () => {
+    await walletManager.createWallet(MNEMONIC, PASSWORD);
+    await setSessionPassword(PASSWORD);
+    const afterExpiry = jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 60 * 60 * 1000 + 1);
+    try {
+      expect(await walletManager.lockIfSessionExpired()).toBe(true);
+    } finally {
+      afterExpiry.mockRestore();
+    }
+    expect(wallet.root).toBeNull();
+  });
+
   it('restoreIfPossible() returns true when a vault exists and a session password is stored', async () => {
     await walletManager.createWallet(MNEMONIC, PASSWORD);
     wallet.clear();

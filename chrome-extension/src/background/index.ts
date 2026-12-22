@@ -6,6 +6,7 @@ import { electrumService } from '@extension/backend/src/modules/electrumService'
 import { logger } from '@extension/backend/src/utils/logger';
 import { ensureChainAdaptersReady } from '@src/background/bootstrap';
 import { registerMessageRouter } from '@src/background/messaging';
+import { lockExpiredSession } from '@src/background/messaging/action';
 import { emitConnection, registerMessagePort } from '@src/background/messaging/port';
 import {
   registerScanRuntime,
@@ -113,6 +114,7 @@ browser.runtime.onInstalled.addListener(() => {
 function setupAlarms() {
   browser.alarms.create('forwardScan', { periodInMinutes: 3 });
   browser.alarms.create('backfillScan', { periodInMinutes: 1 });
+  browser.alarms.create('sessionExpiry', { periodInMinutes: 1 });
 }
 
 browser.alarms.onAlarm.addListener(async alarm => {
@@ -121,5 +123,8 @@ browser.alarms.onAlarm.addListener(async alarm => {
   }
   if (alarm.name === 'backfillScan') {
     await runBackfillScan();
+  }
+  if (alarm.name === 'sessionExpiry') {
+    await lockExpiredSession();
   }
 });
