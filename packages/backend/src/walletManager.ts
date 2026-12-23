@@ -65,6 +65,15 @@ export class WalletManager {
     });
   }
 
+  lockIfSessionExpired(): Promise<boolean> {
+    return this.serializeSession(async () => {
+      if (await getSessionPassword()) return false;
+      this.sessionGeneration += 1;
+      wallet.clear();
+      return true;
+    });
+  }
+
   logout(): Promise<void> {
     return this.serializeSession(async () => {
       this.sessionGeneration += 1;
