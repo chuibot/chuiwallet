@@ -2,7 +2,7 @@ import type { ChainSendOptions } from '@extension/backend/src/adapters/IChainAda
 import { ConnectionNotice } from '@src/components/ConnectionNotice';
 import { ChainType } from '@extension/backend/src/adapters/IChainAdapter';
 import type { Currencies } from '@src/types';
-import { currencyMapping } from '@src/types';
+import { currencyMapping, Network } from '@src/types';
 import Header from '@src/components/Header';
 import { Button } from '@src/components/Button';
 import { formatNumber } from '@src/utils';
@@ -14,7 +14,13 @@ import { getCurrencyMeta, isSupportedSendCurrency } from '@src/utils/currencyMet
 import { formatFeeAmount, formatFeeRate, formatFiatValue } from '@src/utils/sendFormatting';
 import { useWalletContext } from '@src/context/WalletContext';
 
+const NETWORK_LABELS: Record<ChainType, Record<string, string>> = {
+  [ChainType.Bitcoin]: { [Network.Mainnet]: 'Bitcoin Mainnet', [Network.Testnet]: 'Bitcoin Testnet 4' },
+  [ChainType.Ethereum]: { [Network.Mainnet]: 'Ethereum Mainnet', [Network.Testnet]: 'Ethereum Sepolia' },
+};
+
 interface SendPreviewStates {
+  accountIndex?: number;
   destinationAddress?: string;
   amount?: string;
   amountUsd?: number;
@@ -32,7 +38,7 @@ export function SendPreview() {
   const navigate = useNavigate();
   const location = useLocation();
   const { currency } = useParams<{ currency: Currencies }>();
-  const { preferences } = useWalletContext();
+  const { preferences, activeAccount } = useWalletContext();
   const states = (location.state as SendPreviewStates | null) ?? null;
   // The quote was priced in this currency; another window can change the preference while it is shown.
   const fiatLabel = states?.fiatCurrency || preferences?.fiatCurrency || 'USD';
@@ -43,6 +49,7 @@ export function SendPreview() {
   // Another window can switch the EVM network while this quote is shown.
   const quotedOnOtherNetwork =
     meta.chain === ChainType.Ethereum && states?.sendOptions?.network !== preferences.activeEvmNetwork;
+  const sendNetwork = meta.chain === ChainType.Ethereum ? states?.sendOptions?.network : preferences.activeNetwork;
 
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
   const [error, setError] = useState('');
@@ -82,6 +89,7 @@ export function SendPreview() {
     try {
       const txid = await sendMessage<string>('chain.sendPayment', {
         chain: meta.chain,
+        accountIndex: states.accountIndex,
         to: states.destinationAddress,
         amount: states.amount,
         options: states.sendOptions,
@@ -138,7 +146,7 @@ export function SendPreview() {
       <Header title="Confirm Transaction" />
       <ConnectionNotice className="mt-3" />
 
-      <div className="flex flex-col mt-14 w-full text-lg flex-1 overflow-y-auto min-h-0">
+      <div className="flex flex-col mt-2 w-full text-lg flex-1 overflow-y-auto min-h-0">
         <div className="flex flex-col w-full leading-none shrink-0">
           <div className="font-medium text-white">Asset Sent</div>
           <div className="flex gap-2 items-center mt-2 w-full text-foreground-79">
@@ -153,11 +161,17 @@ export function SendPreview() {
             </div>
           </div>
         </div>
-        <div className="flex flex-col mt-6 w-full flex-wrap shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
+          <div className="font-medium text-white">From</div>
+          <div className="mt-2">
+            {activeAccount?.name} · {sendNetwork && NETWORK_LABELS[meta.chain][sendNetwork]}
+          </div>
+        </div>
+        <div className="flex flex-col mt-4 w-full flex-wrap shrink-0">
           <div className="font-medium leading-none text-white">Destination address</div>
           <div className="mt-2 leading-6 text-foreground-79 text-wrap break-all">{states.destinationAddress}</div>
         </div>
-        <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">Amount to send</div>
           <div className="mt-2">
             {states.amount} {meta.symbol}
@@ -168,7 +182,7 @@ export function SendPreview() {
               : `${fiatLabel} unavailable`}
           </div>
         </div>
-        <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
+        <div className="flex flex-col mt-4 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">
             Fee{meta.networkFeeSymbol ? ` (${meta.networkFeeSymbol} network fee)` : ''}
           </div>
