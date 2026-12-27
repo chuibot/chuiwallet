@@ -61,7 +61,7 @@ export class TxHistoryService {
           );
           // Only update if status changed or it wasn't there
           if (!cached || newEntry.status !== cached.status || newEntry.confirmations !== cached.confirmations) {
-            this.txHistoryCache.set(txid, newEntry);
+            this.txHistoryCache.set(txid, { ...newEntry, ownChangeCoin: cached?.ownChangeCoin });
           }
         }
       }
@@ -270,6 +270,7 @@ export class TxHistoryService {
     fromAddress: string;
     amountSats: number;
     feeSats: number;
+    ownChangeCoin?: string;
   }): Promise<void> {
     return this.withLock(async () => {
       await this.loadTxHistory();
@@ -290,6 +291,7 @@ export class TxHistoryService {
         transactionHash: args.txid,
         sender: args.fromAddress,
         receiver: args.toAddress,
+        ownChangeCoin: args.ownChangeCoin,
       };
       this.txHistoryCache.set(args.txid, entry);
       await this.saveTxHistory();

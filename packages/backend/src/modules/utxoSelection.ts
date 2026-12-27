@@ -12,6 +12,7 @@ export type SpendableUtxo = {
   index: number; // HD index
   chain: ChangeType; // receive/change
   scriptType: ScriptType; // account’s script type
+  isOwnChange?: boolean;
 };
 
 export type utxoSelectionResult = {

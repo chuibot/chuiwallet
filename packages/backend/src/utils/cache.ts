@@ -17,3 +17,7 @@ export function getCacheKey(type: string = CacheType.Address, chain: string = Ch
 export function selectByChain<T>(external: T, internal: T, changeType: ChangeType): T {
   return changeType === ChangeType.External ? external : internal;
 }
+
+export function coinKey(index: number, coin: { txid: string; vout: number; value: number }): string {
+  return `${index}:${coin.txid}:${coin.vout}:${coin.value}`;
+}

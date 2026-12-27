@@ -162,6 +162,10 @@ export function assertElectrumUtxoBatch(value: unknown): asserts value is Electr
         throw new Error(`Electrum response: utxo[${batchIndex}][${i}].value out of range`);
       }
     });
+    const coins = new Set(entries.map(({ tx_hash, tx_pos }) => `${tx_hash}:${tx_pos}`));
+    if (coins.size < entries.length) {
+      throw new Error(`Electrum response: utxo[${batchIndex}] lists a coin more than once`);
+    }
   });
 }
 
