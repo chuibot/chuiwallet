@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { sendMessage } from '@src/utils/bridge';
 import { ERROR_MESSAGES } from '@src/constants';
-import { getCurrencyMeta, getSendAmountPrecision, isSupportedSendCurrency } from '@src/utils/currencyMeta';
+import { getCurrencyMeta, isSupportedSendCurrency } from '@src/utils/currencyMeta';
 import { formatFeeAmount, formatFeeRate, formatFiatValue } from '@src/utils/sendFormatting';
 import { useWalletContext } from '@src/context/WalletContext';
 
@@ -38,7 +38,6 @@ export function SendPreview() {
   const fiatLabel = states?.fiatCurrency || preferences?.fiatCurrency || 'USD';
   const feeFiatLabel = states?.feeFiatCurrency || fiatLabel;
   const meta = getCurrencyMeta(currency);
-  const assetDigits = getSendAmountPrecision(currency);
   const formattedFeeRate = formatFeeRate(states?.rateValue, states?.rateUnit);
   const showsRateOnlyFee = states?.rateUnit === 'gwei';
   // Another window can switch the EVM network while this quote is shown.
@@ -165,7 +164,7 @@ export function SendPreview() {
         <div className="flex flex-col mt-6 w-full leading-none text-foreground-79 shrink-0">
           <div className="font-medium text-white">Amount to send</div>
           <div className="mt-2">
-            {formatNumber(Number(states.amount), assetDigits)} {meta.symbol}
+            {states.amount} {meta.symbol}
           </div>
           <div className="mt-2">
             {states.amountUsd !== undefined
