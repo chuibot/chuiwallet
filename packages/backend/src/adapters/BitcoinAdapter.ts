@@ -112,7 +112,8 @@ export class BitcoinAdapter implements IChainAdapter {
   async sendPayment(to: string, amount: string, options?: ChainSendOptions): Promise<string> {
     const feeRate = options?.feeRate ?? 1;
     const isMax = options?.isMax === true;
-    return this.walletManager.sendPayment(to, this.parseBtcAmountToSats(amount), feeRate, isMax);
+    const amountSats = this.parseBtcAmountToSats(amount);
+    return this.walletManager.sendPayment(to, amountSats, feeRate, isMax, options?.quotedFeeSats);
   }
 
   async estimateMaxSend(to: string, options?: ChainSendOptions): Promise<ChainMaxSendEstimate> {
@@ -142,6 +143,7 @@ export class BitcoinAdapter implements IChainAdapter {
       rateUnit: 'sat/vB',
       sendOptions: {
         feeRate: est.sats,
+        quotedFeeSats: Math.round(est.btcAmount * 1e8),
       },
     }));
   }

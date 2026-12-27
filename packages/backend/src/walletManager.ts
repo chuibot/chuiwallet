@@ -322,9 +322,7 @@ export class WalletManager {
     const account = accountManager.getActiveAccount();
     const feeSizer = feeService.createFeeSizer(satPerVb, account.scriptType, scriptTypeFromAddress(toAddress));
     try {
-      const { inputs, change } = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[account.scriptType]);
-      const spentSats = inputs.reduce((sum, utxo) => sum + utxo.value, 0);
-      return spentSats - amountSats - change;
+      return selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[account.scriptType]).fee;
     } catch {
       const feeOfSpendingEveryCoin = feeSizer(utxos.length, true);
       return feeOfSpendingEveryCoin;
@@ -436,7 +434,13 @@ export class WalletManager {
   /**
    * Builds, signs, and broadcasts a PAYMENT (spend to one recipient).
    */
-  public async sendPayment(to: string, amountSats: number, feerateSatPerVb: number, isMax = false): Promise<string> {
+  public async sendPayment(
+    to: string,
+    amountSats: number,
+    feerateSatPerVb: number,
+    isMax = false,
+    quotedFeeSats = Infinity,
+  ): Promise<string> {
     logger.log(`Sending ${amountSats} to ${to} at the rate of ${feerateSatPerVb}`);
     const utxos = await this.getUtxos();
     const account = accountManager.getActiveAccount();
@@ -458,6 +462,7 @@ export class WalletManager {
     } else {
       sendAmountSats = amountSats;
       selectedUtxo = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[changeScript]);
+      if (selectedUtxo.fee > quotedFeeSats) throw new Error('Network fee changed');
     }
 
     const outputs: Array<{ address: string; value: number }> = [{ address: to, value: sendAmountSats }];

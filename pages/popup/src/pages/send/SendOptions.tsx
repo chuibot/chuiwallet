@@ -91,6 +91,14 @@ export const SendOptions: React.FC = () => {
   const [maxSendFee, setMaxSendFee] = useState<number | null>(null);
   // Guards against a stale estimateMaxSend response overwriting a newer one.
   const maxSendRequestRef = useRef(0);
+  const isPageOpenRef = useRef(false);
+
+  useEffect(() => {
+    isPageOpenRef.current = true;
+    return () => {
+      isPageOpenRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!currency) {
@@ -430,6 +438,7 @@ export const SendOptions: React.FC = () => {
     }
 
     const quotedFee = await feeForAmount(normalizedAssetAmount);
+    if (!isPageOpenRef.current) return;
     if (!quotedFee) {
       setError('Failed to load network fees');
       return;

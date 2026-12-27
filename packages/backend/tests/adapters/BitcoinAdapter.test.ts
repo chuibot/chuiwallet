@@ -178,21 +178,21 @@ describe('BitcoinAdapter — sendPayment + estimateFee', () => {
     const { wallet, electrum, scan, history } = makeStubs();
     const a = new BitcoinAdapter(wallet, electrum, scan, history);
     await a.sendPayment('bc1qrecv', '0.5');
-    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 50_000_000, 1, false);
+    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 50_000_000, 1, false, undefined);
   });
 
   it('parses BTC string with feeRate option', async () => {
     const { wallet, electrum, scan, history } = makeStubs();
     const a = new BitcoinAdapter(wallet, electrum, scan, history);
-    await a.sendPayment('bc1qrecv', '1', { feeRate: 7 });
-    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 100_000_000, 7, false);
+    await a.sendPayment('bc1qrecv', '1', { feeRate: 7, quotedFeeSats: 1_000 });
+    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 100_000_000, 7, false, 1_000);
   });
 
   it('forwards isMax to sweep the whole balance', async () => {
     const { wallet, electrum, scan, history } = makeStubs();
     const a = new BitcoinAdapter(wallet, electrum, scan, history);
     await a.sendPayment('bc1qrecv', '1', { feeRate: 7, isMax: true });
-    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 100_000_000, 7, true);
+    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 100_000_000, 7, true, undefined);
   });
 
   it('estimateMaxSend converts the sweep amount and fee to BTC', async () => {
@@ -210,7 +210,7 @@ describe('BitcoinAdapter — sendPayment + estimateFee', () => {
     const estimate = await a.estimateMaxSend('bc1qrecv', { feeRate: 7 });
     await a.sendPayment('bc1qrecv', estimate.amountString, { feeRate: 7, isMax: true });
 
-    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 199_998_750, 7, true);
+    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 199_998_750, 7, true, undefined);
   });
 
   it('rejects amounts with too many decimals', async () => {
@@ -235,7 +235,7 @@ describe('BitcoinAdapter — sendPayment + estimateFee', () => {
     const { wallet, electrum, scan, history } = makeStubs();
     const a = new BitcoinAdapter(wallet, electrum, scan, history);
     await a.sendPayment('bc1qrecv', '.5');
-    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 50_000_000, 1, false);
+    expect(wallet.sendPayment).toHaveBeenCalledWith('bc1qrecv', 50_000_000, 1, false, undefined);
   });
 
   it('estimateFee maps three speeds to ChainFeeEstimate[]', async () => {
