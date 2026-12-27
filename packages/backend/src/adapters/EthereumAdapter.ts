@@ -42,6 +42,10 @@ function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+function isSameAddress(first: string, second: string): boolean {
+  return first.toLowerCase() === second.toLowerCase();
+}
+
 type RawIndexerTx = {
   hash: string;
   blockHash?: unknown;
@@ -774,6 +778,7 @@ export class EthereumAdapter implements IChainAdapter {
     if (options?.network !== this.network) {
       throw new Error('This send does not match the active Ethereum network');
     }
+    this.assertSendableRecipient(to);
 
     // Keeps ethers' default timeout: a broadcast that times out after the node accepted it invites a duplicate send.
     const sendProvider = this.createProvider(this.rpcUrls[this.rpcUrlIndex]);
@@ -796,6 +801,9 @@ export class EthereumAdapter implements IChainAdapter {
       }
       const contract = new ethers.Contract(tokenAddress, ERC20_ABI, wallet);
       const amountInBaseUnit = ethers.parseUnits(normalizedAmount, listedDecimals);
+      if (amountInBaseUnit <= BigInt(0)) {
+        throw new Error('Amount must be greater than 0');
+      }
       tx = await contract.transfer(to, amountInBaseUnit, overrides);
     } else {
       // Native ETH Transfer
@@ -1010,11 +1018,32 @@ export class EthereumAdapter implements IChainAdapter {
       return undefined;
     }
 
-    if (options.tokenAddress) {
-      return options.tokenAddress;
+    const listedAddress = this.resolveTokenContractAddress(options.tokenSymbol);
+    if (!options.tokenAddress) {
+      return listedAddress;
     }
 
-    return this.resolveTokenContractAddress(options.tokenSymbol);
+    if (!listedAddress || !isSameAddress(options.tokenAddress, listedAddress)) {
+      throw new Error('Token contract does not match the token list');
+    }
+
+    return listedAddress;
+  }
+
+  private assertSendableRecipient(to: string): void {
+    const isHexAddress = ethers.isHexString(to, 20) && ethers.isAddress(to);
+    if (!isHexAddress) {
+      throw new Error('Recipient is not a valid Ethereum address');
+    }
+
+    if (isSameAddress(to, ethers.ZeroAddress)) {
+      throw new Error('Cannot send to the zero address');
+    }
+
+    const tokenContracts = this.getSupportedErc20Tokens().flatMap(token => Object.values(token.contracts));
+    if (tokenContracts.some(contract => isSameAddress(to, contract))) {
+      throw new Error('Cannot send to a token contract');
+    }
   }
 
   /** Rejects if any token read fails, so a failed read never shows up as a zero balance. */
