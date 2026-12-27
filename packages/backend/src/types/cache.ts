@@ -34,6 +34,7 @@ export interface TxEntry {
   transactionHash: string;
   sender: string;
   receiver: string;
+  ownChangeCoin?: string;
 }
 
 export type TxStatus = 'PENDING' | 'CONFIRMED' | 'FAILED';

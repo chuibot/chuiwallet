@@ -1,6 +1,6 @@
 import type { CreateWalletOptions } from './modules/wallet';
 import type { SpendableUtxo, utxoSelectionResult } from './modules/utxoSelection';
-import type { AddressEntry, UtxoEntry } from './types/cache';
+import type { AddressEntry, TxEntry, UtxoEntry } from './types/cache';
 import type { Network } from './types/electrum';
 import type { Balance } from './types/wallet';
 import type { FeeSizer } from './modules/feeService';
@@ -17,11 +17,10 @@ import { historyService } from './modules/txHistoryService';
 import { feeService } from './modules/feeService';
 import { logger } from './utils/logger';
 import { selectUtxo } from './modules/utxoSelection';
-import { getAccountCacheKey, getCacheKey, selectByChain } from './utils/cache';
+import { coinKey, getAccountCacheKey, getCacheKey, selectByChain } from './utils/cache';
 import { buildSpendPsbt } from './utils/psbt';
 import { getBitcoinPrice } from './modules/blockonomics';
 import { scriptTypeFromAddress } from './utils/crypto';
-import { verifyMerkleProof } from './utils/merkle';
 import { deleteSessionPassword, getSessionPassword } from './utils/sessionStorageHelper';
 import { convertToSlip0132 } from './utils/xpubConverter';
 import bs58check from 'bs58check';
@@ -251,25 +250,27 @@ export class WalletManager {
 
     const receiveKey = getCacheKey(CacheType.Utxo, ChangeType.External);
     const changeKey = getCacheKey(CacheType.Utxo, ChangeType.Internal);
-    const payload = await browser.storage.local.get([receiveKey, changeKey]);
+    const txKey = getCacheKey(CacheType.Tx, ChangeType.External);
+    const payload = await browser.storage.local.get([receiveKey, changeKey, txKey]);
 
     const toPairs = (v: unknown): [number, UtxoEntry][] => (Array.isArray(v) ? (v as [number, UtxoEntry][]) : []);
     const receivePairs = toPairs(payload[receiveKey]);
     const changePairs = toPairs(payload[changeKey]);
+    const ownChangeCoins = this.ownChangeCoins(payload[txKey]);
 
     let confirmed = 0;
     let unconfirmed = 0;
 
     const processUtxos = (pairs: [number, UtxoEntry][], isInternalChain: boolean) => {
-      for (const [, entry] of pairs) {
+      for (const [index, entry] of pairs) {
         if (!entry?.utxos) continue;
         for (const u of entry.utxos) {
           // 1. Strictly Confirmed: Has been mined into a block (height > 0)
           const isConfirmed = u.height && u.height > 0;
 
-          // 2. Trusted Pending: It is unconfirmed, BUT it is on our Internal (Change) chain.
+          // 2. Trusted Pending: unconfirmed change from a payment this wallet sent.
           // We trust our own change outputs immediately so the user's balance doesn't flicker/drop.
-          const isTrustedChange = isInternalChain && !isConfirmed;
+          const isTrustedChange = isInternalChain && !isConfirmed && ownChangeCoins.has(coinKey(index, u));
 
           if (isConfirmed || isTrustedChange) {
             confirmed += u.value;
@@ -317,7 +318,7 @@ export class WalletManager {
    * UTXOs plus our own pending change (trusted immediately); never unconfirmed external deposits.
    */
   private sweepableUtxos(utxos: SpendableUtxo[]): SpendableUtxo[] {
-    return utxos.filter(u => u.height > 0 || u.chain === ChangeType.Internal);
+    return utxos.filter(u => u.height > 0 || u.isOwnChange);
   }
 
   /** Inputs, fee, and amount for sweeping every spendable UTXO to `to` in one output, no change. */
@@ -344,19 +345,23 @@ export class WalletManager {
     return { amountSats, feeSats };
   }
 
+  private ownChangeCoins(txHistory: unknown): Set<string | undefined> {
+    const payments = Array.isArray(txHistory) ? (txHistory as [string, TxEntry][]) : [];
+    return new Set(payments.map(([, payment]) => payment.ownChangeCoin));
+  }
+
   public async getUtxos(): Promise<SpendableUtxo[]> {
     // Storage keys written by ScanManager
     const rxUtxoKey = getCacheKey(CacheType.Utxo, ChangeType.External);
     const chUtxoKey = getCacheKey(CacheType.Utxo, ChangeType.Internal);
     const rxAddrKey = getCacheKey(CacheType.Address, ChangeType.External);
     const chAddrKey = getCacheKey(CacheType.Address, ChangeType.Internal);
+    const txKey = getCacheKey(CacheType.Tx, ChangeType.External);
 
     const [store, tipHeader] = await Promise.all([
-      browser.storage.local.get([rxUtxoKey, chUtxoKey, rxAddrKey, chAddrKey]),
-      // Without a tip there is no merkle cross-check below, so say so rather than
-      // degrading silently.
+      browser.storage.local.get([rxUtxoKey, chUtxoKey, rxAddrKey, chAddrKey, txKey]),
       electrumService.getTipHeader().catch(err => {
-        logger.warn('Tip consensus unavailable — UTXO merkle verification skipped', err);
+        logger.warn('Tip consensus unavailable, so confirmation counts are unknown', err);
         return null;
       }),
     ]);
@@ -367,6 +372,7 @@ export class WalletManager {
     const chUtxo = toMap<UtxoEntry>(store[chUtxoKey]);
     const rxAddr = toMap<AddressEntry>(store[rxAddrKey]);
     const chAddr = toMap<AddressEntry>(store[chAddrKey]);
+    const ownChangeCoins = this.ownChangeCoins(store[txKey]);
 
     const scriptType = accountManager.getActiveAccount().scriptType;
 
@@ -384,34 +390,12 @@ export class WalletManager {
               index,
               chain,
               scriptType,
+              isOwnChange: chain === ChangeType.Internal && ownChangeCoins.has(coinKey(index, u)),
             }) as SpendableUtxo,
         ),
       );
 
-    const allUtxos = [...flatten(rxUtxo, rxAddr, ChangeType.External), ...flatten(chUtxo, chAddr, ChangeType.Internal)];
-
-    if (!tipHeader) return allUtxos;
-
-    const toVerify = allUtxos.filter(u => u.height === tipHeader.height);
-    if (toVerify.length === 0) return allUtxos;
-
-    const verified = new Set<string>();
-    await Promise.allSettled(
-      toVerify.map(async u => {
-        try {
-          const proof = await electrumService.getMerkleProof(u.txid, u.height);
-          if (verifyMerkleProof(u.txid, proof.pos, proof.merkle, tipHeader.merkle_root)) {
-            verified.add(u.txid);
-          } else {
-            logger.warn(`Merkle proof failed for ${u.txid} at height ${u.height} — excluding UTXO`);
-          }
-        } catch {
-          verified.add(u.txid); // server error → include (graceful degradation)
-        }
-      }),
-    );
-
-    return allUtxos.filter(u => u.height !== tipHeader.height || verified.has(u.txid));
+    return [...flatten(rxUtxo, rxAddr, ChangeType.External), ...flatten(chUtxo, chAddr, ChangeType.Internal)];
   }
 
   /**
@@ -441,6 +425,7 @@ export class WalletManager {
       selectedUtxo = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[changeScript]);
     }
 
+    const changeIndex = scanManager.nextChangeIndex;
     const outputs: Array<{ address: string; value: number }> = [{ address: to, value: sendAmountSats }];
     if (selectedUtxo.change > 0) {
       const changeAddr = this.getAddress(ChangeType.Internal);
@@ -470,6 +455,11 @@ export class WalletManager {
         fromAddress: selectedUtxo.inputs[0].address,
         amountSats: sendAmountSats,
         feeSats: selectedUtxo.fee,
+        ownChangeCoin: coinKey(changeIndex, {
+          txid: localTxid,
+          vout: outputs.length - 1,
+          value: selectedUtxo.change,
+        }),
       });
     } catch (err) {
       logger.warn('Failed to record optimistic pending tx', err);

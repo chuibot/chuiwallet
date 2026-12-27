@@ -22,7 +22,7 @@ import { logger } from '../../src/utils/logger';
 import { Network } from '../../src/types/electrum';
 import { ScriptType } from '../../src/types/wallet';
 import { CacheType, ChangeType } from '../../src/types/cache';
-import { getCacheKey } from '../../src/utils/cache';
+import { coinKey, getCacheKey } from '../../src/utils/cache';
 import { getSessionPassword, setSessionPassword } from '../../src/utils/sessionStorageHelper';
 
 const MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
@@ -238,23 +238,19 @@ describe('WalletManager — full lifecycle (integration)', () => {
     expect(getFetchCalls()).toHaveLength(0);
   });
 
-  it('getBalance() trusts pending change outputs as confirmed (internal chain)', async () => {
+  it('getBalance() trusts pending change only from a payment this wallet sent', async () => {
     await walletManager.createWallet(MNEMONIC, PASSWORD);
     const changeKey = getCacheKey(CacheType.Utxo, ChangeType.Internal);
+    const txKey = getCacheKey(CacheType.Tx, ChangeType.External);
+    const ownChange = { txid: 'c'.repeat(64), vout: 1, value: 30_000, height: 0 };
+    const unknownChange = { txid: 'd'.repeat(64), vout: 1, value: 50_000, height: 0 };
     await chrome.storage.local.set({
-      [changeKey]: [
-        [
-          0,
-          {
-            lastChecked: 0,
-            utxos: [{ txid: 'c'.repeat(64), vout: 0, value: 30_000, height: 0 }],
-          },
-        ],
-      ],
+      [changeKey]: [[0, { lastChecked: 0, utxos: [ownChange, unknownChange] }]],
+      [txKey]: [[ownChange.txid, { ownChangeCoin: coinKey(0, ownChange) }]],
     });
     const balance = await walletManager.getBalance();
     expect(balance.confirmed).toBe(30_000);
-    expect(balance.unconfirmed).toBe(0);
+    expect(balance.unconfirmed).toBe(50_000);
   });
 
   it('getUtxos() flattens both chains into SpendableUtxo[] with confirmations', async () => {

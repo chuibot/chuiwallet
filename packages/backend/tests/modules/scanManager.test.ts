@@ -1,3 +1,4 @@
+import * as bitcoin from 'bitcoinjs-lib';
 import { computeForwardScanWindow, defaultScanConfig, ScanManager } from '../../src/scanManager';
 import { ChangeType } from '../../src/types/cache';
 import type { AddressEntry, HistoryEntry, ScanEvent, UtxoEntry } from '../../src/types/cache';
@@ -640,5 +641,167 @@ describe('ScanManager — context isolation and stale-fence', () => {
     await internal.scan([0, 1, 2], ChangeType.External, ctx);
 
     expect(internal.historyCacheReceive.get(2)?.txs).toEqual([['c'.repeat(64), 1]]);
+  });
+});
+
+describe('ScanManager — a confirmed coin needs proof', () => {
+  const ADDRESS = 'bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu';
+  const OTHER_ADDRESS = 'bc1q530dz4h80kwlzywlhx2qn0k6vdtftd93c499yq';
+  const HEIGHT = 800_000;
+  const SATS = 10_000;
+
+  function paymentTo(address: string, sats: number): { txid: string; hex: string } {
+    const transaction = new bitcoin.Transaction();
+    transaction.addInput(Buffer.alloc(32, 7), 0);
+    transaction.addOutput(bitcoin.address.toOutputScript(address), sats);
+    return { txid: transaction.getId(), hex: transaction.toHex() };
+  }
+
+  function headerCommittingOnlyTo(txid: string): string {
+    return '00'.repeat(36) + Buffer.from(txid, 'hex').reverse().toString('hex') + '00'.repeat(12);
+  }
+
+  function serveProofOf(payment: { txid: string; hex: string }) {
+    jest.spyOn(electrumService, 'getBlockHeader').mockResolvedValue(headerCommittingOnlyTo(payment.txid));
+    jest.spyOn(electrumService, 'getRawTransaction').mockResolvedValue(payment.hex);
+    return jest
+      .spyOn(electrumService, 'getMerkleProof')
+      .mockResolvedValue({ block_height: HEIGHT, pos: 0, merkle: [] });
+  }
+
+  function serveCoin(txid: string, sats = SATS) {
+    jest.spyOn(electrumService, 'getHistoryBatch').mockResolvedValue([[{ tx_hash: txid, height: HEIGHT }]]);
+    jest
+      .spyOn(electrumService, 'getUtxoBatch')
+      .mockResolvedValue([[{ tx_hash: txid, tx_pos: 0, value: sats, height: HEIGHT }]]);
+  }
+
+  function scannerWithOneAddress() {
+    const sm = new ScanManager();
+    const internal = sm as unknown as ScanInternals;
+    internal.addressCacheReceive.set(0, { address: ADDRESS, firstSeen: 0, lastChecked: 0, everUsed: true });
+    return internal;
+  }
+
+  const scanOnce = (internal: ScanInternals) => internal.scan([0], ChangeType.External, internal.currentContext());
+  const cachedCoin = (internal: ScanInternals) => internal.utxoCacheReceive.get(0)?.utxos?.[0];
+
+  beforeEach(() => {
+    installContext({ network: Network.Mainnet, activeAccountIndex: 0, hdAccountIndex: 0 });
+    Object.defineProperty(electrumService, 'status', { value: 'connected', configurable: true });
+  });
+
+  afterEach(() => {
+    accountManager.activeAccountIndex = -1;
+    jest.restoreAllMocks();
+  });
+
+  it('keeps a coin confirmed when its block proof and its bytes check out', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment);
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)).toEqual({ txid: payment.txid, vout: 0, value: SATS, height: HEIGHT });
+  });
+
+  it('stores a coin as unconfirmed when its proof does not lead to the block', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment);
+    jest.spyOn(electrumService, 'getBlockHeader').mockResolvedValue(headerCommittingOnlyTo('e'.repeat(64)));
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)).toEqual({ txid: payment.txid, vout: 0, value: SATS, height: 0 });
+  });
+
+  it('stores a coin as unconfirmed when the block header is refused', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment);
+    jest.spyOn(electrumService, 'getBlockHeader').mockRejectedValue(new Error('not enough proof-of-work'));
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)?.height).toBe(0);
+  });
+
+  it('stores a coin as unconfirmed when the server will not send a proof', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment).mockRejectedValue(new Error('no proof'));
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)?.height).toBe(0);
+  });
+
+  it('stores a coin as unconfirmed when the server overstates its amount', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid, 100_000_000);
+    serveProofOf(payment);
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)).toEqual({ txid: payment.txid, vout: 0, value: 100_000_000, height: 0 });
+  });
+
+  it('stores a coin as unconfirmed when the transaction pays another address', async () => {
+    const payment = paymentTo(OTHER_ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment);
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)?.height).toBe(0);
+  });
+
+  it('leaves an unconfirmed coin alone', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    jest.spyOn(electrumService, 'getHistoryBatch').mockResolvedValue([[{ tx_hash: payment.txid, height: 0 }]]);
+    jest
+      .spyOn(electrumService, 'getUtxoBatch')
+      .mockResolvedValue([[{ tx_hash: payment.txid, tx_pos: 0, value: SATS, height: 0 }]]);
+    const proofRequests = serveProofOf(payment);
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+
+    expect(cachedCoin(internal)?.height).toBe(0);
+    expect(proofRequests).not.toHaveBeenCalled();
+  });
+
+  it('asks for the proof of a coin only once', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    const proofRequests = serveProofOf(payment);
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+    await scanOnce(internal);
+
+    expect(proofRequests).toHaveBeenCalledTimes(1);
+    expect(cachedCoin(internal)?.height).toBe(HEIGHT);
+  });
+
+  it('tries again on the next scan after a proof failed', async () => {
+    const payment = paymentTo(ADDRESS, SATS);
+    serveCoin(payment.txid);
+    serveProofOf(payment).mockRejectedValueOnce(new Error('no proof'));
+    const internal = scannerWithOneAddress();
+
+    await scanOnce(internal);
+    expect(cachedCoin(internal)?.height).toBe(0);
+
+    await scanOnce(internal);
+    expect(cachedCoin(internal)?.height).toBe(HEIGHT);
   });
 });

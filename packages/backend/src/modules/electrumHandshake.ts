@@ -1,5 +1,6 @@
 import * as bitcoin from 'bitcoinjs-lib';
 import { Network } from '../types/electrum';
+import { verifyMerkleProof } from '../utils/merkle';
 
 const HEADER_HEX_LENGTH = 160;
 const HEX_RE = /^[0-9a-f]+$/i;
@@ -27,6 +28,18 @@ export const CHAIN_CHECKPOINTS: Readonly<Record<Network, ChainCheckpoint>> = {
   },
 };
 
+export type HeaderCheckpoint = { height: number; headerTreeRoot: string; bits: number };
+
+export const HEADER_CHECKPOINTS: Readonly<Partial<Record<Network, HeaderCheckpoint>>> = {
+  [Network.Mainnet]: {
+    height: 975_000,
+    headerTreeRoot: 'e6353905d47d8447a463b8413e5776896c0c09c553c619fc9cc1a4033b345a87',
+    bits: 0x1701e5ac,
+  },
+};
+
+const MAX_TARGET_GROWTH_SINCE_CHECKPOINT = BigInt(4);
+
 export function blockHashFromHeader(headerHex: string): string {
   if (headerHex.length !== HEADER_HEX_LENGTH) {
     throw new RangeError(`Invalid header hex length: expected ${HEADER_HEX_LENGTH}, got ${headerHex.length}`);
@@ -42,6 +55,36 @@ export function blockHashFromHeader(headerHex: string): string {
 export function isCheckpointHeader(headerHex: string, network: Network): boolean {
   try {
     return blockHashFromHeader(headerHex) === CHAIN_CHECKPOINTS[network].hash;
+  } catch {
+    return false;
+  }
+}
+
+export function isHeaderUnderCheckpoint(
+  headerHex: string,
+  height: number,
+  branch: string[],
+  checkpoint: HeaderCheckpoint,
+): boolean {
+  try {
+    const rootInHeaderByteOrder = Buffer.from(checkpoint.headerTreeRoot, 'hex').reverse().toString('hex');
+    return verifyMerkleProof(blockHashFromHeader(headerHex), height, branch, rootInHeaderByteOrder);
+  } catch {
+    return false;
+  }
+}
+
+function targetFromBits(bits: number): bigint {
+  return BigInt(`0x${bitcoin.Block.calculateTarget(bits).toString('hex')}`);
+}
+
+export function hasEnoughWork(headerHex: string, checkpoint?: HeaderCheckpoint): boolean {
+  try {
+    const block = bitcoin.Block.fromHex(headerHex);
+    if (!block.checkProofOfWork()) return false;
+    if (!checkpoint) return true;
+    const easiestTargetAllowed = targetFromBits(checkpoint.bits) * MAX_TARGET_GROWTH_SINCE_CHECKPOINT;
+    return targetFromBits(block.bits) <= easiestTargetAllowed;
   } catch {
     return false;
   }
