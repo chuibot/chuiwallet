@@ -3,8 +3,6 @@ import { Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { SetPassword } from '@src/pages/onboarding/SetPassword';
 import { RestoreSeed } from '@src/pages/onboarding/RestoreSeed';
 import { ChooseMethod } from '@src/pages/onboarding/ChooseMethod';
-import { GenerateSeed } from '@src/pages/onboarding/GenerateSeed';
-import { BackupSeed } from '@src/pages/onboarding/BackupSeed';
 import { VerifySeed } from '@src/pages/onboarding/VerifySeed';
 import { Complete } from '@src/pages/onboarding/Complete';
 import { Dashboard } from '@src/pages/dashboard/Dashboard';
@@ -14,7 +12,6 @@ import { PasswordLock } from '@src/pages/lock/PasswordLock';
 import { Settings } from '@src/pages/settings/Settings';
 import { AdvancedSettings } from '@src/pages/settings/AdvancedSettings';
 import { UnlockSeed } from '@src/pages/settings/UnlockSeed';
-import { RevealSeed } from '@src/pages/settings/RevealSeed';
 import { Receive } from '@src/pages/receive/Receive';
 import { Send } from '@src/pages/send/Send';
 import { SendOptions } from '@src/pages/send/SendOptions';
@@ -93,15 +90,6 @@ export const App: React.FC = () => {
           <Route path="/onboard/set-password" element={<SetPassword />} />
           <Route path="/onboard/choose-method" element={<ChooseMethod />} />
           <Route path="/onboard/restore-seed" element={<RestoreSeed />} />
-          <Route path="/onboard/generate-seed" element={<GenerateSeed />} />
-          <Route
-            path="/onboard/backup-seed"
-            element={
-              <RequireUnlocked>
-                <BackupSeed />
-              </RequireUnlocked>
-            }
-          />
           <Route path="/onboard/verify-seed" element={<VerifySeed />} />
           <Route path="/onboard/complete" element={<Complete />} />
         </Route>
@@ -123,7 +111,6 @@ export const App: React.FC = () => {
           <Route path="/settings" element={<Settings />} />
           <Route path="/settings/advanced" element={<AdvancedSettings />} />
           <Route path="/settings/advanced/unlock-seed" element={<UnlockSeed />} />
-          <Route path="/settings/advanced/reveal-seed" element={<RevealSeed />} />
           <Route path="/settings/advanced/xpub" element={<Xpub />} />
           <Route path="/settings/advanced/sync-log" element={<SyncLog />} />
           <Route path="/accounts" element={<Accounts />} />
