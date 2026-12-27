@@ -103,8 +103,10 @@ export function SendPreview() {
         });
       } else {
         setError('Failed to broadcast transaction');
+        setConfirmLoading(false);
       }
     } catch (e) {
+      setConfirmLoading(false);
       const errorMessage = String((e as Error)?.message || e || '');
       const normalizedMessage = errorMessage.toLowerCase();
 
@@ -123,8 +125,6 @@ export function SendPreview() {
       } else {
         setError(ERROR_MESSAGES.SOMETHING_WENT_WRONG_WHILE_SENDING_TRANSACTION);
       }
-    } finally {
-      setConfirmLoading(false);
     }
   };
 
