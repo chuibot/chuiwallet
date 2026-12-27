@@ -68,9 +68,9 @@ export class WalletManager {
   logout(): Promise<void> {
     return this.serializeSession(async () => {
       this.sessionGeneration += 1;
+      await accountManager.destroy();
       await scanManager.clearCache();
       await historyService.clearCache();
-      await accountManager.destroy();
       await wallet.destroy();
       await preferenceManager.update(defaultPreferences);
       await deleteSessionPassword();
@@ -93,11 +93,11 @@ export class WalletManager {
     try {
       await preferenceManager.update({ activeNetwork: network });
       await wallet.restore(network, sessionPassword);
+      scanManager.clear();
       await this.ensureDefaultAccount();
       await electrumService.init(network);
       await electrumService.connect();
       await accountManager.init(preferenceManager.get().activeAccountIndex);
-      scanManager.clear();
       await scanManager.init();
       historyService.reset();
       return true;
@@ -617,6 +617,8 @@ export class WalletManager {
       mnemonic,
       password,
     } as CreateWalletOptions);
+    await scanManager.clearCache();
+    await historyService.clearCache();
     await this.ensureDefaultAccount(true); // Force creation for new wallets
   }
 

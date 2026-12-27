@@ -3,7 +3,7 @@ import { CacheType, ChangeType } from './types/cache';
 import type { Network } from './types/electrum';
 import browser from 'webextension-polyfill';
 import { addressToScriptHash, toBitcoinNetwork } from './utils/crypto';
-import { getCacheKey, selectByChain } from './utils/cache';
+import { getCacheKey, removeAccountCaches, removeCachesOfAnotherWallet, selectByChain } from './utils/cache';
 import { createEmitter } from './utils/emitter';
 import { walletManager } from './walletManager';
 import { accountManager } from './accountManager';
@@ -110,6 +110,8 @@ export class ScanManager {
       // ignore if not initialized, use defaults
     }
 
+    await removeCachesOfAnotherWallet();
+    if (this.epoch !== epoch) return;
     await this.loadAddress(epoch);
     if (this.epoch !== epoch) return;
     await this.loadHistory(epoch);
@@ -683,21 +685,11 @@ export class ScanManager {
   }
 
   public async clearCache() {
+    this.clear();
     try {
-      const keys = [
-        getCacheKey(CacheType.Address, ChangeType.External),
-        getCacheKey(CacheType.Address, ChangeType.Internal),
-        getCacheKey(CacheType.History, ChangeType.External),
-        getCacheKey(CacheType.History, ChangeType.Internal),
-        getCacheKey(CacheType.Utxo, ChangeType.External),
-        getCacheKey(CacheType.Utxo, ChangeType.Internal),
-      ];
-      //Todo: clear for multiple accounts
-      await browser.storage.local.remove(keys);
+      await removeAccountCaches([CacheType.Address, CacheType.History, CacheType.Utxo]);
     } catch (e) {
       logger.error(e);
-    } finally {
-      this.clear();
     }
   }
 
