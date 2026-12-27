@@ -53,7 +53,7 @@ export const TransactionActivityItem: React.FC<TransactionActivityItemProps> = p
   const formattedTime = formatTime(props.timestamp);
 
   const handleClick = () => {
-    navigate(`${props.transactionHash}/detail`, {
+    navigate(`${encodeURIComponent(props.transactionHash)}/detail`, {
       state: {
         ...props,
         includeFeeInTotals,

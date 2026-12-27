@@ -46,7 +46,7 @@ export const TransactionDetail: React.FC = () => {
     feeUnit,
     network,
   } = transactionDetailStates;
-  const explorerUrl = buildTransactionExplorerUrl(currency, network, transactionHash);
+  const explorerUrl = buildTransactionExplorerUrl(currency, network, encodeURIComponent(transactionHash));
   const feeSymbol = feeUnit ?? meta.networkFeeSymbol ?? meta.symbol;
   const feeDigits = feeSymbol === 'BTC' ? 8 : 6;
   const hasAmountUsd = Number.isFinite(amountUsd);
