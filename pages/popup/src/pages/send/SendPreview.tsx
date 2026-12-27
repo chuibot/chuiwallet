@@ -65,7 +65,7 @@ export function SendPreview() {
   }, [currency, navigate, states, quotedOnOtherNetwork]);
 
   const handleConfirm = async () => {
-    if (!currency || !states?.destinationAddress || !states.amount) {
+    if (confirmLoading || !currency || !states?.destinationAddress || !states.amount) {
       return;
     }
 
@@ -98,8 +98,10 @@ export function SendPreview() {
         });
       } else {
         setError('Failed to broadcast transaction');
+        setConfirmLoading(false);
       }
     } catch (e) {
+      setConfirmLoading(false);
       const errorMessage = String((e as Error)?.message || e || '');
       const normalizedMessage = errorMessage.toLowerCase();
 
@@ -118,8 +120,6 @@ export function SendPreview() {
       } else {
         setError(ERROR_MESSAGES.SOMETHING_WENT_WRONG_WHILE_SENDING_TRANSACTION);
       }
-    } finally {
-      setConfirmLoading(false);
     }
   };
 
