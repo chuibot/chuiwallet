@@ -20,6 +20,7 @@ const NETWORK_LABELS: Record<ChainType, Record<string, string>> = {
 };
 
 interface SendPreviewStates {
+  accountIndex?: number;
   destinationAddress?: string;
   amount?: string;
   amountUsd?: number;
@@ -94,6 +95,7 @@ export function SendPreview() {
 
       const txid = await sendMessage<string>('chain.sendPayment', {
         chain: meta.chain,
+        accountIndex: states.accountIndex,
         to: states.destinationAddress,
         amount: states.amount,
         options: states.sendOptions,

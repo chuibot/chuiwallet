@@ -446,6 +446,7 @@ export const SendOptions: React.FC = () => {
 
     navigate(`/send/${currency}/preview`, {
       state: {
+        accountIndex: preferences.activeAccountIndex,
         destinationAddress: states.destinationAddress,
         amount: normalizedAssetAmount,
         amountUsd: fiatRate !== null && usdAmount !== '' ? Number(usdAmount) : undefined,

@@ -497,6 +497,7 @@ const handlers: Record<string, Handler> = {
     const chain = expectEnumParam('chain.sendPayment', payload, 'chain', Object.values(ChainType));
     const to = expectStringParam('chain.sendPayment', payload, 'to');
     const amount = expectStringParam('chain.sendPayment', payload, 'amount');
+    const accountIndex = expectNumberParam('chain.sendPayment', payload, 'accountIndex', { integer: true, min: 0 });
     const rawOptions = payload.options;
     const options =
       rawOptions === undefined
@@ -505,6 +506,9 @@ const handlers: Record<string, Handler> = {
 
     const adapter = chainRegistry.get(chain);
     if (!adapter) throw new Error(`Unsupported chain: ${chain}`);
+    if (accountIndex !== accountManager.activeAccountIndex) {
+      throw new Error('This send does not match the active account');
+    }
     return adapter.sendPayment(to, amount, options);
   },
 };
