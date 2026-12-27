@@ -54,7 +54,7 @@ export function Complete() {
       <div className="absolute w-full px-5 bottom-[19px] flex flex-col gap-3">
         {!isRestored && (
           <button
-            onClick={() => navigate('/settings/advanced/reveal-seed')}
+            onClick={() => navigate('/settings/advanced/unlock-seed')}
             className="text-primary-yellow text-lg font-bold py-2 hover:underline">
             Reveal Seed Phrase
           </button>

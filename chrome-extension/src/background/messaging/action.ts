@@ -116,6 +116,31 @@ async function requireUnlockedWallet(action: string): Promise<string> {
   return sessionPassword;
 }
 
+function isPasswordCorrect(password: string): Promise<boolean> {
+  return runOnePasswordCheck(async () => {
+    const remainingMs = await getLockoutRemainingMs();
+    if (remainingMs > 0) {
+      const seconds = Math.ceil(remainingMs / 1000);
+      throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
+    }
+    const isCorrect = await walletManager.verifyPassword(password);
+    if (isCorrect) {
+      await recordPasswordSuccess();
+    } else {
+      await recordPasswordFailure();
+    }
+    return isCorrect;
+  });
+}
+
+async function requirePassword(action: string, payload: ParamsRecord): Promise<string> {
+  const password = expectStringParam(action, payload, 'password');
+  if (!(await isPasswordCorrect(password))) {
+    throw new ActionError('INVALID_PASSWORD', 'Invalid password');
+  }
+  return password;
+}
+
 function getEthereumAdapter(): EthereumAdapter | undefined {
   return chainRegistry.get(ChainType.Ethereum) as EthereumAdapter | undefined;
 }
@@ -225,9 +250,18 @@ const handlers: Record<string, Handler> = {
     triggerAccountScans();
     return { preferences: preferenceManager.get(), accounts: accountManager.accounts };
   },
-  'wallet.getMnemonic': async () => {
-    const password = await requireUnlockedWallet('wallet.getMnemonic');
+  'wallet.getMnemonic': async params => {
+    await requireUnlockedWallet('wallet.getMnemonic');
+    const payload = expectObjectParams('wallet.getMnemonic', params);
+    const password = await requirePassword('wallet.getMnemonic', payload);
     return walletManager.getMnemonic(password);
+  },
+  'wallet.verifyMnemonic': async params => {
+    const sessionPassword = await requireUnlockedWallet('wallet.verifyMnemonic');
+    const payload = expectObjectParams('wallet.verifyMnemonic', params);
+    const candidate = expectStringParam('wallet.verifyMnemonic', payload, 'mnemonic');
+    const mnemonic = await walletManager.getMnemonic(sessionPassword);
+    return mnemonic !== null && candidate.trim() === mnemonic.trim();
   },
   'wallet.getXpub': async () => {
     return walletManager.getXpub();
@@ -235,20 +269,7 @@ const handlers: Record<string, Handler> = {
   'wallet.verifyPassword': async params => {
     const payload = expectObjectParams('wallet.verifyPassword', params);
     const password = expectStringParam('wallet.verifyPassword', payload, 'password');
-    return runOnePasswordCheck(async () => {
-      const remainingMs = await getLockoutRemainingMs();
-      if (remainingMs > 0) {
-        const seconds = Math.ceil(remainingMs / 1000);
-        throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
-      }
-      const success = await walletManager.verifyPassword(password);
-      if (success) {
-        await recordPasswordSuccess();
-      } else {
-        await recordPasswordFailure();
-      }
-      return success;
-    });
+    return isPasswordCorrect(password);
   },
   'wallet.getBalance': async () => {
     return await walletManager.getBalance();
@@ -359,6 +380,7 @@ const handlers: Record<string, Handler> = {
   'payment.send': async param => {
     await requireUnlockedWallet('payment.send');
     const payload = expectObjectParams('payment.send', param);
+    await requirePassword('payment.send', payload);
     const toAddress = expectStringParam('payment.send', payload, 'toAddress');
     const amountInSats = expectNumberParam('payment.send', payload, 'amountInSats', { min: 1 });
     const feerate = expectNumberParam('payment.send', payload, 'feerate', { min: 1 });
@@ -504,6 +526,7 @@ const handlers: Record<string, Handler> = {
   'chain.sendPayment': async params => {
     await requireUnlockedWallet('chain.sendPayment');
     const payload = expectObjectParams('chain.sendPayment', params);
+    await requirePassword('chain.sendPayment', payload);
     const chain = expectEnumParam('chain.sendPayment', payload, 'chain', Object.values(ChainType));
     const to = expectStringParam('chain.sendPayment', payload, 'to');
     const amount = expectStringParam('chain.sendPayment', payload, 'amount');

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@src/components/Button';
 import { useWalletContext } from '@src/context/WalletContext';
@@ -8,20 +8,13 @@ import Header from '@src/components/Header';
 export const VerifySeed = () => {
   const navigate = useNavigate();
   const { setBackupStatus } = useWalletContext();
-  const [seed, setSeed] = useState('');
   const [input, setInput] = useState('');
   const [failed, setFailed] = useState(false);
   const [verified, setVerified] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-      const mnemonic: string = await sendMessage('wallet.getMnemonic');
-      setSeed(mnemonic);
-    })();
-  }, []);
-
-  const handleVerify = () => {
-    if (input.trim() === seed.trim()) {
+  const handleVerify = async () => {
+    const isCorrect = await sendMessage<boolean>('wallet.verifyMnemonic', { mnemonic: input });
+    if (isCorrect) {
       setVerified(true);
     } else {
       setFailed(true);
