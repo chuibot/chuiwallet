@@ -86,15 +86,16 @@ describe('ChainTransactionHistoryCache', () => {
 
   it('merge() replaces a legacy hash-keyed token entry with its event entries, across reloads', async () => {
     const scope = { chain: ChainType.Ethereum, network: Network.Mainnet, address: '0xA', assetKey: 'usdt' };
-    await new ChainTransactionHistoryCache().merge(scope, [tx('0x1', 100)]);
+    const hash = '0x' + '1'.repeat(64);
+    await new ChainTransactionHistoryCache().merge(scope, [tx(hash, 100)]);
 
     await new ChainTransactionHistoryCache().merge(scope, [
-      { ...tx('0x1', 100), historyId: '0x1:a' },
-      { ...tx('0x1', 100), historyId: '0x1:b' },
+      { ...tx(hash, 100), historyId: `${hash}:a` },
+      { ...tx(hash, 100), historyId: `${hash}:b` },
     ]);
 
     const reloaded = await new ChainTransactionHistoryCache().get(scope);
-    expect(reloaded.map(t => t.historyId).sort()).toStrictEqual(['0x1:a', '0x1:b']);
+    expect(reloaded.map(t => t.historyId).sort()).toStrictEqual([`${hash}:a`, `${hash}:b`]);
   });
 
   it('merge() matches an entry without historyId to one whose historyId is its hash', async () => {
@@ -106,6 +107,16 @@ describe('ChainTransactionHistoryCache', () => {
 
     expect(merged).toHaveLength(1);
     expect(merged[0].status).toBe('confirmed');
+  });
+
+  it('drops saved entries whose hash is not a transaction hash when loading from storage', async () => {
+    const scope = { chain: ChainType.Ethereum, network: Network.Mainnet, address: '0xA' };
+    const realHash = '0x' + 'ab'.repeat(32);
+    const trapHash = '../../../../settings/advanced/reveal-seed?';
+    await new ChainTransactionHistoryCache().merge(scope, [tx(realHash, 100), tx(trapHash, 200)]);
+
+    const reloaded = await new ChainTransactionHistoryCache().get(scope);
+    expect(reloaded.map(t => t.hash)).toEqual([realHash]);
   });
 
   it('clear() removes only chain_tx_history:* keys', async () => {

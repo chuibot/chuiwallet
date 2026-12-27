@@ -19,6 +19,7 @@ import { preferenceManager, defaultPreferences } from '../../src/preferenceManag
 
 const TEST_MNEMONIC = 'abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about';
 const USDT_MAINNET = '0xdAC17F958D2ee523a2206206994597C13D831ec7';
+const TX_HASH = '0x' + 'ab'.repeat(32);
 
 /** A USDT transfer row as Blockscout and Routescan return it from `tokentx`. It has no isError field. */
 const usdtTransferRow = {
@@ -77,7 +78,7 @@ describe('getErc20ContractAddress', () => {
 
 describe('parseIndexerTransactions — untrusted response validation', () => {
   const validTx = {
-    hash: '0xabc',
+    hash: TX_HASH,
     from: '0x1111111111111111111111111111111111111111',
     to: '0x2222222222222222222222222222222222222222',
     value: '1000000000000000000',
@@ -91,7 +92,7 @@ describe('parseIndexerTransactions — untrusted response validation', () => {
   it('parses a well-formed response', () => {
     const txs = parseIndexerTransactions({ status: '1', result: [validTx] });
     expect(txs).toHaveLength(1);
-    expect(txs[0].hash).toBe('0xabc');
+    expect(txs[0].hash).toBe(TX_HASH);
     expect(txs[0].amount).toBe(1);
     expect(txs[0].confirmations).toBe(10);
     expect(txs[0].status).toBe('confirmed');
@@ -115,7 +116,7 @@ describe('parseIndexerTransactions — untrusted response validation', () => {
     ];
     const txs = parseIndexerTransactions({ status: '1', result });
     expect(txs).toHaveLength(1);
-    expect(txs[0].hash).toBe('0xabc');
+    expect(txs[0].hash).toBe(TX_HASH);
     expect(Number.isNaN(txs[0].timestamp)).toBe(false);
     expect(Number.isNaN(txs[0].confirmations)).toBe(false);
   });
@@ -134,7 +135,28 @@ describe('parseIndexerTransactions — untrusted response validation', () => {
       txs = parseIndexerTransactions({ status: '1', result });
     }).not.toThrow();
     expect(txs).toHaveLength(1);
-    expect(txs[0].hash).toBe('0xabc');
+    expect(txs[0].hash).toBe(TX_HASH);
+  });
+
+  it('drops rows whose hash is not a transaction hash, so it can never steer a link', () => {
+    const HEX64 = 'ab'.repeat(32);
+    const result = [
+      { ...validTx, hash: '../../../../settings/advanced/reveal-seed?' },
+      { ...validTx, hash: '../address/0x3333333333333333333333333333333333333333' },
+      { ...validTx, hash: `0x${HEX64}#x` },
+      { ...validTx, hash: `0x${HEX64}?q=1` },
+      { ...validTx, hash: `0x${HEX64}/../../settings` },
+      { ...validTx, hash: '%2e%2e%2fsettings' },
+      { ...validTx, hash: ` 0x${HEX64}` },
+      { ...validTx, hash: `0x${HEX64}\n` },
+      { ...validTx, hash: `0x${HEX64.slice(1)}` },
+      { ...validTx, hash: `0x${HEX64}a` },
+      { ...validTx, hash: `0x${'g'.repeat(64)}` },
+      { ...validTx, hash: HEX64 },
+      validTx,
+    ];
+    const txs = parseIndexerTransactions({ status: '1', result });
+    expect(txs.map(tx => tx.hash)).toEqual([TX_HASH]);
   });
 
   it('drops token rows with malformed or oversized tokenDecimal', () => {
@@ -165,8 +187,8 @@ describe('parseIndexerTransactions — untrusted response validation', () => {
   });
 
   it('identifies native transactions by their hash', () => {
-    const [tx] = parseIndexerTransactions({ status: '1', result: [{ ...validTx, hash: '0xABC' }] });
-    expect(tx.historyId).toBe('0xabc');
+    const [tx] = parseIndexerTransactions({ status: '1', result: [{ ...validTx, hash: '0x' + 'AB'.repeat(32) }] });
+    expect(tx.historyId).toBe(TX_HASH);
   });
 
   it('still requires isError on native transaction rows', () => {
