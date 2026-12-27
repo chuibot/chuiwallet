@@ -52,6 +52,10 @@ function normalizeDecimalAmount(value: string): string {
   return trimmedValue;
 }
 
+function btcToSats(btc: number): number {
+  return Math.round(btc * 1e8);
+}
+
 export const SendOptions: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -451,8 +455,11 @@ export const SendOptions: React.FC = () => {
     } else if (!isMaxSend) {
       // Skip this check for a max send: the amount was already derived from the fee it's
       // netted against, so re-checking against a re-subtracted fee only risks rounding drift.
-      const maxSpendable = availableBalance - quotedFee.fee;
-      if (maxSpendable < parsedAssetAmount) {
+      const lacksFunds =
+        meta.chain === ChainType.Bitcoin
+          ? btcToSats(availableBalance) < btcToSats(parsedAssetAmount) + btcToSats(quotedFee.fee)
+          : availableBalance - quotedFee.fee < parsedAssetAmount;
+      if (lacksFunds) {
         setError('Insufficient funds');
         return;
       }
