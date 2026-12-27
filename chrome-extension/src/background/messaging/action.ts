@@ -116,19 +116,21 @@ async function requireUnlockedWallet(action: string): Promise<string> {
   return sessionPassword;
 }
 
-async function isPasswordCorrect(password: string): Promise<boolean> {
-  const remainingMs = await getLockoutRemainingMs();
-  if (remainingMs > 0) {
-    const seconds = Math.ceil(remainingMs / 1000);
-    throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
-  }
-  const isCorrect = await walletManager.verifyPassword(password);
-  if (isCorrect) {
-    await recordPasswordSuccess();
-  } else {
-    await recordPasswordFailure();
-  }
-  return isCorrect;
+function isPasswordCorrect(password: string): Promise<boolean> {
+  return runOnePasswordCheck(async () => {
+    const remainingMs = await getLockoutRemainingMs();
+    if (remainingMs > 0) {
+      const seconds = Math.ceil(remainingMs / 1000);
+      throw new ActionError('RATE_LIMITED', `Too many failed attempts. Try again in ${seconds}s`, { remainingMs });
+    }
+    const isCorrect = await walletManager.verifyPassword(password);
+    if (isCorrect) {
+      await recordPasswordSuccess();
+    } else {
+      await recordPasswordFailure();
+    }
+    return isCorrect;
+  });
 }
 
 async function requirePassword(action: string, payload: ParamsRecord): Promise<string> {
@@ -168,6 +170,14 @@ let switchQueue: Promise<unknown> = Promise.resolve();
 function runSettledSwitch<T>(fn: () => Promise<T>): Promise<T> {
   const next = switchQueue.then(fn, fn);
   switchQueue = next.catch(() => undefined);
+  return next;
+}
+
+let passwordQueue: Promise<unknown> = Promise.resolve();
+
+function runOnePasswordCheck<T>(fn: () => Promise<T>): Promise<T> {
+  const next = passwordQueue.then(fn, fn);
+  passwordQueue = next.catch(() => undefined);
   return next;
 }
 

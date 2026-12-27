@@ -7,13 +7,13 @@ const LONG_THRESHOLD = 10;
 type State = { count: number; lockedUntil: number };
 
 async function readState(): Promise<State> {
-  const result = await chrome.storage.session.get([STATE_KEY]);
+  const result = await chrome.storage.local.get([STATE_KEY]);
   const value = result[STATE_KEY] as State | undefined;
   return value ?? { count: 0, lockedUntil: 0 };
 }
 
 async function writeState(state: State): Promise<void> {
-  await chrome.storage.session.set({ [STATE_KEY]: state });
+  await chrome.storage.local.set({ [STATE_KEY]: state });
 }
 
 export async function getLockoutRemainingMs(): Promise<number> {
@@ -33,5 +33,5 @@ export async function recordPasswordFailure(): Promise<void> {
 }
 
 export async function recordPasswordSuccess(): Promise<void> {
-  await chrome.storage.session.remove([STATE_KEY]);
+  await chrome.storage.local.remove([STATE_KEY]);
 }
