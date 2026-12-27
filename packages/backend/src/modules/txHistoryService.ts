@@ -27,6 +27,7 @@ type OutPart = { address: string; valueSat: bigint; mine: boolean };
 export class TxHistoryService {
   private txHistoryCache = new Map<string, TxEntry>();
   private parentTxCache = new Map<string, ElectrumTransaction>();
+  private epoch = 0;
   // Serialises load->mutate->save: loadTxHistory() clears the in-memory cache,
   // so concurrent writers would clobber each other.
   private writeQueue: Promise<unknown> = Promise.resolve();
@@ -42,6 +43,7 @@ export class TxHistoryService {
   }
 
   private async runGet(): Promise<TxEntry[]> {
+    const epoch = this.epoch;
     await this.loadTxHistory();
     const histories = [...scanManager['historyCacheReceive'].values(), ...scanManager['historyCacheChange'].values()];
     const bitcoinPrice = await getBitcoinPrice();
@@ -60,6 +62,7 @@ export class TxHistoryService {
             bitcoinPrice,
             blockHeight,
           );
+          if (this.epoch !== epoch) return [];
           // Only update if status changed or it wasn't there
           if (!cached || newEntry.status !== cached.status || newEntry.confirmations !== cached.confirmations) {
             this.txHistoryCache.set(txid, newEntry);
@@ -68,6 +71,7 @@ export class TxHistoryService {
       }
     }
 
+    if (this.epoch !== epoch) return [];
     await this.saveTxHistory();
     return Array.from(this.txHistoryCache.values()).sort((a, b) => b.timestamp - a.timestamp);
   }
@@ -259,13 +263,7 @@ export class TxHistoryService {
     await removeCachesOfAnotherWallet();
     const cacheKey = getCacheKey(CacheType.Tx, ChangeType.External);
     const txHistory = await browser.storage.local.get(cacheKey);
-    if (Object.keys(txHistory).length === 0) {
-      await this.saveTxHistory();
-    } else {
-      this.txHistoryCache.clear();
-      const storedTxHistory = (txHistory[cacheKey] as [string, TxEntry][]) ?? [];
-      for (const [txid, entry] of storedTxHistory) this.txHistoryCache.set(txid, entry);
-    }
+    this.txHistoryCache = new Map((txHistory[cacheKey] as [string, TxEntry][]) ?? []);
   }
 
   public addOptimisticPending(args: {
@@ -276,10 +274,12 @@ export class TxHistoryService {
     feeSats: number;
   }): Promise<void> {
     return this.withLock(async () => {
+      const epoch = this.epoch;
       await this.loadTxHistory();
       if (this.txHistoryCache.has(args.txid)) return;
 
       const btcUsdRate = await getBitcoinPrice().catch(() => undefined);
+      if (this.epoch !== epoch) return;
       const amountBtc = args.amountSats / 1e8;
       const feeBtc = args.feeSats / 1e8;
       const entry: TxEntry = {
@@ -301,17 +301,16 @@ export class TxHistoryService {
   }
 
   public async clearCache(): Promise<void> {
+    this.reset();
     try {
       await removeAccountCaches([CacheType.Tx]);
     } catch (e) {
       console.error(e);
-    } finally {
-      this.txHistoryCache.clear();
-      this.parentTxCache.clear();
     }
   }
 
   public reset(): void {
+    this.epoch++;
     this.txHistoryCache.clear();
     this.parentTxCache.clear();
   }
