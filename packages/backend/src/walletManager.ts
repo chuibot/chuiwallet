@@ -308,7 +308,7 @@ export class WalletManager {
       if (amountSats === undefined) {
         return await feeService.getFeeEstimates([], toAddress, account.network, account.scriptType);
       }
-      const utxos = await this.getUtxos();
+      const utxos = this.sweepableUtxos(await this.getUtxos());
       return await feeService.getFeeEstimatesAt(account.network, satPerVb =>
         this.paymentFeeSats(utxos, toAddress, amountSats, satPerVb),
       );
@@ -461,7 +461,7 @@ export class WalletManager {
       selectedUtxo = { inputs: swept.inputs, change: 0, fee: swept.feeSats };
     } else {
       sendAmountSats = amountSats;
-      selectedUtxo = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[changeScript]);
+      selectedUtxo = selectUtxo(this.sweepableUtxos(utxos), amountSats, feeSizer, feeService.DUST[changeScript]);
       if (selectedUtxo.fee > quotedFeeSats) throw new Error('Network fee changed');
     }
 
