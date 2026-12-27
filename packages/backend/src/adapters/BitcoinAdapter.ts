@@ -125,10 +125,10 @@ export class BitcoinAdapter implements IChainAdapter {
     };
   }
 
-  async estimateFee(to: string, _amount?: string, _options?: ChainSendOptions): Promise<ChainFeeEstimate[]> {
-    void _amount;
+  async estimateFee(to: string, amount?: string, _options?: ChainSendOptions): Promise<ChainFeeEstimate[]> {
     void _options;
-    const estimates = await this.walletManager.getFeeEstimates(to);
+    const amountSats = amount === undefined ? undefined : this.parseBtcAmountToSats(amount);
+    const estimates = await this.walletManager.getFeeEstimates(to, amountSats);
     if (!estimates) return [];
 
     return estimates.map(est => ({

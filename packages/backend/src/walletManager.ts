@@ -302,13 +302,32 @@ export class WalletManager {
     return { confirmed, unconfirmed, confirmedUsd, unconfirmedUsd };
   }
 
-  public async getFeeEstimates(toAddress: string) {
+  public async getFeeEstimates(toAddress: string, amountSats?: number) {
     try {
       const account = accountManager.getActiveAccount();
-      return await feeService.getFeeEstimates([], toAddress, account.network, account.scriptType);
+      if (amountSats === undefined) {
+        return await feeService.getFeeEstimates([], toAddress, account.network, account.scriptType);
+      }
+      const utxos = await this.getUtxos();
+      return await feeService.getFeeEstimatesAt(account.network, satPerVb =>
+        this.paymentFeeSats(utxos, toAddress, amountSats, satPerVb),
+      );
     } catch (error) {
       console.log(error);
       return undefined;
+    }
+  }
+
+  private paymentFeeSats(utxos: SpendableUtxo[], toAddress: string, amountSats: number, satPerVb: number): number {
+    const account = accountManager.getActiveAccount();
+    const feeSizer = feeService.createFeeSizer(satPerVb, account.scriptType, scriptTypeFromAddress(toAddress));
+    try {
+      const { inputs, change } = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[account.scriptType]);
+      const spentSats = inputs.reduce((sum, utxo) => sum + utxo.value, 0);
+      return spentSats - amountSats - change;
+    } catch {
+      const feeOfSpendingEveryCoin = feeSizer(utxos.length, true);
+      return feeOfSpendingEveryCoin;
     }
   }
 
