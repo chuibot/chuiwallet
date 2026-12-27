@@ -55,11 +55,8 @@ export function selectUtxo(
 
   // try no-change if change would be dust
   if (change > 0 && change < changeDustThreshold) {
-    const feeNoChange = feeSizer(selected.length, false);
-    if (total >= targetSats + feeNoChange) {
-      fee = feeNoChange;
-      change = 0;
-    }
+    fee = total - targetSats;
+    change = 0;
   }
 
   return { inputs: selected, change, fee };

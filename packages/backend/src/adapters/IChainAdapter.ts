@@ -114,7 +114,7 @@ export interface ChainMaxSendEstimate {
  * Options for sending a transaction
  */
 export interface ChainSendOptions {
-  fee?: number;
+  quotedFeeSats?: number;
   /** For EVM transactions: gas limit */
   gasLimit?: string;
   /** For BTC: fee rate in sat/vB */

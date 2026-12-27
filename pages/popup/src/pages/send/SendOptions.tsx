@@ -52,6 +52,10 @@ function normalizeDecimalAmount(value: string): string {
   return trimmedValue;
 }
 
+function btcToSats(btc: number): number {
+  return Math.round(btc * 1e8);
+}
+
 export const SendOptions: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
@@ -87,6 +91,14 @@ export const SendOptions: React.FC = () => {
   const [maxSendFee, setMaxSendFee] = useState<number | null>(null);
   // Guards against a stale estimateMaxSend response overwriting a newer one.
   const maxSendRequestRef = useRef(0);
+  const isPageOpenRef = useRef(false);
+
+  useEffect(() => {
+    isPageOpenRef.current = true;
+    return () => {
+      isPageOpenRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (!currency) {
@@ -388,7 +400,27 @@ export const SendOptions: React.FC = () => {
     setSelectedFeeIndex(index);
   };
 
-  const handleNext = () => {
+  const feeForAmount = async (amount: string): Promise<ChainFeeEstimate | undefined> => {
+    const feeDependsOnAmount = meta.chain === ChainType.Bitcoin && !isMaxSend;
+    if (!feeDependsOnAmount) return selectedFee;
+
+    setFeeEstimatesLoading(true);
+    try {
+      const estimates = await sendMessage<ChainFeeEstimate[]>('chain.estimateFee', {
+        chain: meta.chain,
+        to: states?.destinationAddress,
+        amount,
+      });
+      return estimates[selectedFeeIndex];
+    } catch (feeError) {
+      console.error('Failed to load the fee for this amount', feeError);
+      return undefined;
+    } finally {
+      setFeeEstimatesLoading(false);
+    }
+  };
+
+  const handleNext = async () => {
     if (!currency || !states?.destinationAddress || !selectedFee) {
       return;
     }
@@ -405,6 +437,13 @@ export const SendOptions: React.FC = () => {
       return;
     }
 
+    const quotedFee = await feeForAmount(normalizedAssetAmount);
+    if (!isPageOpenRef.current) return;
+    if (!quotedFee) {
+      setError('Failed to load network fees');
+      return;
+    }
+
     if (usesSeparateFeeAsset) {
       // A max send's amount came from a fresh on-chain read, so re-checking it against the
       // cached balance can only reject an amount that is in fact affordable.
@@ -418,15 +457,18 @@ export const SendOptions: React.FC = () => {
         return;
       }
 
-      if (availableGasBalance < selectedFee.fee) {
+      if (availableGasBalance < quotedFee.fee) {
         setError(`Insufficient ${meta.networkFeeSymbol} for network fee`);
         return;
       }
     } else if (!isMaxSend) {
       // Skip this check for a max send: the amount was already derived from the fee it's
       // netted against, so re-checking against a re-subtracted fee only risks rounding drift.
-      const maxSpendable = availableBalance - selectedFee.fee;
-      if (maxSpendable < parsedAssetAmount) {
+      const lacksFunds =
+        meta.chain === ChainType.Bitcoin
+          ? btcToSats(availableBalance) < btcToSats(parsedAssetAmount) + btcToSats(quotedFee.fee)
+          : availableBalance - quotedFee.fee < parsedAssetAmount;
+      if (lacksFunds) {
         setError('Insufficient funds');
         return;
       }
@@ -435,13 +477,13 @@ export const SendOptions: React.FC = () => {
     // For a max send, show the fee the amount was actually netted against, not the flat estimate.
     // Only when the fee shares the asset — fiatRate prices the asset, not a separate gas token.
     const showsNettedFee = isMaxSend && !usesSeparateFeeAsset && maxSendFee !== null;
-    const feeAmount = showsNettedFee ? maxSendFee : selectedFee.fee;
+    const feeAmount = showsNettedFee ? maxSendFee : quotedFee.fee;
     const feeUsd = showsNettedFee
       ? fiatRate !== null
         ? maxSendFee * fiatRate
         : undefined
-      : selectedFee.fiatCurrency
-        ? selectedFee.fiatAmount
+      : quotedFee.fiatCurrency
+        ? quotedFee.fiatAmount
         : undefined;
 
     navigate(`/send/${currency}/preview`, {
@@ -452,12 +494,12 @@ export const SendOptions: React.FC = () => {
         feeAmount,
         feeUsd,
         fiatCurrency: amountFiatLabel,
-        feeFiatCurrency: showsNettedFee ? rateCurrency : selectedFee.fiatCurrency,
-        feeName: selectedFee.name,
-        rateValue: selectedFee.rateValue,
-        rateUnit: selectedFee.rateUnit,
+        feeFiatCurrency: showsNettedFee ? rateCurrency : quotedFee.fiatCurrency,
+        feeName: quotedFee.name,
+        rateValue: quotedFee.rateValue,
+        rateUnit: quotedFee.rateUnit,
         sendOptions: {
-          ...selectedFee.sendOptions,
+          ...quotedFee.sendOptions,
           ...(meta.tokenSymbol ? { tokenSymbol: meta.tokenSymbol } : {}),
           // Only BTC sweeps on the backend; ETH's max is the exact amount computed here.
           ...(isMaxSend && meta.chain === ChainType.Bitcoin ? { isMax: true } : {}),

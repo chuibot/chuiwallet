@@ -312,13 +312,30 @@ export class WalletManager {
     return { confirmed, unconfirmed, confirmedUsd, unconfirmedUsd };
   }
 
-  public async getFeeEstimates(toAddress: string) {
+  public async getFeeEstimates(toAddress: string, amountSats?: number) {
     try {
       const account = accountManager.getActiveAccount();
-      return await feeService.getFeeEstimates([], toAddress, account.network, account.scriptType);
+      if (amountSats === undefined) {
+        return await feeService.getFeeEstimates([], toAddress, account.network, account.scriptType);
+      }
+      const utxos = await this.getUtxos();
+      return await feeService.getFeeEstimatesAt(account.network, satPerVb =>
+        this.paymentFeeSats(utxos, toAddress, amountSats, satPerVb),
+      );
     } catch (error) {
       console.log(error);
       return undefined;
+    }
+  }
+
+  private paymentFeeSats(utxos: SpendableUtxo[], toAddress: string, amountSats: number, satPerVb: number): number {
+    const account = accountManager.getActiveAccount();
+    const feeSizer = feeService.createFeeSizer(satPerVb, account.scriptType, scriptTypeFromAddress(toAddress));
+    try {
+      return selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[account.scriptType]).fee;
+    } catch {
+      const feeOfSpendingEveryCoin = feeSizer(utxos.length, true);
+      return feeOfSpendingEveryCoin;
     }
   }
 
@@ -410,7 +427,13 @@ export class WalletManager {
   /**
    * Builds, signs, and broadcasts a PAYMENT (spend to one recipient).
    */
-  public async sendPayment(to: string, amountSats: number, feerateSatPerVb: number, isMax = false): Promise<string> {
+  public async sendPayment(
+    to: string,
+    amountSats: number,
+    feerateSatPerVb: number,
+    isMax = false,
+    quotedFeeSats = Infinity,
+  ): Promise<string> {
     logger.log(`Sending ${amountSats} to ${to} at the rate of ${feerateSatPerVb}`);
     const utxos = await this.getUtxos();
     const account = accountManager.getActiveAccount();
@@ -432,6 +455,7 @@ export class WalletManager {
     } else {
       sendAmountSats = amountSats;
       selectedUtxo = selectUtxo(utxos, amountSats, feeSizer, feeService.DUST[changeScript]);
+      if (selectedUtxo.fee > quotedFeeSats) throw new Error('Network fee changed');
     }
 
     const changeIndex = scanManager.nextChangeIndex;

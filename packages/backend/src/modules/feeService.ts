@@ -150,13 +150,17 @@ export class FeeService {
     network: Network,
     changeScriptType: ScriptType | null = null,
   ) {
-    const { fastestFee, halfHourFee, hourFee } = await this.getReliableFeeRates(network);
     const toScript: ScriptType = scriptTypeFromAddress(toAddress);
     const vbytes = this.estimateTxVbytes(inputs, toScript, changeScriptType);
+    return this.getFeeEstimatesAt(network, satPerVb => satPerVb * vbytes);
+  }
+
+  async getFeeEstimatesAt(network: Network, feeSatsAtRate: (satPerVb: number) => number) {
+    const { fastestFee, halfHourFee, hourFee } = await this.getReliableFeeRates(network);
     // Read after the provider wait, so the currency returned below is the one actually priced.
     const fiatCurrency = pricingCurrency(preferenceManager.get().fiatCurrency);
     const btcPrice = await getBitcoinPrice(fiatCurrency);
-    const feeBtc = (rate: number) => (rate * vbytes) / 1e8;
+    const feeBtc = (rate: number) => feeSatsAtRate(rate) / 1e8;
     const toFiat = (btc: number) => btc * btcPrice;
 
     return [
