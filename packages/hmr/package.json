@@ -26,11 +26,11 @@
   },
   "devDependencies": {
     "@extension/tsconfig": "workspace:*",
-    "@rollup/plugin-sucrase": "^5.1.0",
+    "@rollup/plugin-sucrase": "^5.2.0",
     "@types/ws": "^8.18.1",
     "esm": "^3.2.25",
     "fast-glob": "^3.3.2",
-    "rollup": "^4.63.4",
+    "rollup": "^4.71.1",
     "ts-node": "^10.9.2",
     "ws": "8.21.3"
   }
