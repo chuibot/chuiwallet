@@ -26,6 +26,6 @@
     "@extension/tsconfig": "workspace:*",
     "fast-glob": "^3.3.2",
     "fflate": "^0.8.3",
-    "tsx": "^4.23.15"
+    "tsx": "^4.23.16"
   }
 }
